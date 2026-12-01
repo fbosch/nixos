@@ -151,7 +151,7 @@
  	// settled finds it released and starts no worker.
  	let reserved = true;
 @@ -589,15 +552,16 @@
- 					? createModelGlobals(ctx.modelRegistry, toolCallId, calls, publish, addModelUsage, addGeneratedImages)
+ 						)
  					: []),
  			],
 -			timeoutMs: Math.max(1, Math.round(deadline - waitedMs)),
