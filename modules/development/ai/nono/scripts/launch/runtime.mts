@@ -1,7 +1,9 @@
-import { mkdirSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Environment } from "../shared/types.mts";
+import { UnsafeFileError } from "../shared/errors.mts";
+import type { Environment, ErrnoError } from "../shared/types.mts";
 
 function sandboxRuntimeEnvironment(home: string): Environment {
   const cache = join(home, ".cache", "pi");
@@ -28,10 +30,42 @@ export function prepareRuntimeLocks(home: string): string {
   return directory;
 }
 
-export function sandboxRuntimeCommand(home: string, rawPi: string, envBinary: string): string[] {
+interface WorkspaceStorage {
+  XDG_CACHE_HOME: string;
+  XDG_STATE_HOME: string;
+}
+
+export function prepareWorkspaceStorage(home: string, workspace: string): WorkspaceStorage {
+  const id = createHash("sha256").update(workspace).digest("hex");
+  // Keep the backing directories outside the shared host-cache grants.
+  let root = realpathSync(home);
+  for (const name of [".local", "state", "pi-workspaces", id]) {
+    root = ensureStorageDirectory(join(root, name));
+  }
+  return {
+    XDG_CACHE_HOME: ensureStorageDirectory(join(root, "cache")),
+    XDG_STATE_HOME: ensureStorageDirectory(join(root, "state")),
+  };
+}
+
+function ensureStorageDirectory(path: string): string {
+  try {
+    mkdirSync(path, { mode: 0o700 });
+  } catch (error) {
+    if ((error as ErrnoError).code !== "EEXIST") throw error;
+  }
+  const entry = lstatSync(path);
+  if (!entry.isDirectory() || entry.uid !== process.getuid!() || (entry.mode & 0o022) !== 0) {
+    throw new UnsafeFileError({ message: `Unsafe Pi workspace storage directory: ${path}` });
+  }
+  return path;
+}
+
+export function sandboxRuntimeCommand(home: string, rawPi: string, envBinary: string, workspaceStorage: WorkspaceStorage): string[] {
   // Set child-only config after confinement; supervisor capture keeps the real store.
   const environment = {
     ...sandboxRuntimeEnvironment(home),
+    ...workspaceStorage,
     // A nested sandbox launch must not retain a parent raw-launch notice.
     PI_NONO_MODE: "sandboxed",
     // Reload code from protected sources, never from a writable cache left by a previous session.

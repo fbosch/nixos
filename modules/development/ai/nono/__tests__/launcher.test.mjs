@@ -2,7 +2,7 @@ import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -184,6 +184,37 @@ afterEach(() => { for (const path of created.splice(0)) rmSync(path, { recursive
 function values(args, flag) {
   return args.flatMap((part, index) => part === flag ? [args[index + 1]] : []);
 }
+
+test("sandbox launches reuse writable cache and state within a checkout", () => {
+  const { root, cwd, agent, home, raw, profile } = fixture();
+  const nested = join(cwd, "src");
+  const unrelated = join(root, "unrelated");
+  for (const path of [join(cwd, ".git"), nested, unrelated]) mkdirSync(path);
+  const plan = (directory, platform) => launchArguments(directory, agent, home, {}, profile, raw, envBinary, platform);
+  const storage = (args) => args.slice(args.indexOf("--") + 1)
+    .filter((arg) => /^XDG_(CACHE|STATE)_HOME=/.test(arg))
+    .map((arg) => arg.slice(arg.indexOf("=") + 1));
+  const expected = storage(plan(cwd, "linux"));
+  assert.equal(expected.length, 2);
+  for (const platform of ["linux", "darwin"]) {
+    const args = plan(nested, platform);
+    assert.deepEqual(storage(args), expected);
+    for (const path of expected) assert.ok(values(args, "--allow").includes(path), path);
+    assert.ok(storage(plan(unrelated, platform)).every((path) => !expected.includes(path)));
+  }
+  const state = join(expected[1], "recovery");
+  writeFileSync(state, "baseline");
+  assert.equal(readFileSync(join(storage(plan(cwd, "linux"))[1], "recovery"), "utf8"), "baseline");
+});
+
+test("workspace storage refuses a symlinked backing directory", () => {
+  const { root, cwd, agent, home, raw, profile } = fixture();
+  const state = join(home, ".local", "state");
+  mkdirSync(state, { recursive: true });
+  symlinkSync(root, join(state, "pi-workspaces"));
+  assert.throws(() => launchArguments(cwd, agent, home, {}, profile, raw, envBinary),
+    /Unsafe Pi workspace storage directory/);
+});
 
 test("macOS grants only existing fsmonitor sockets in the checkout and references", async () => {
   // Short roots keep Unix socket paths below the macOS sockaddr_un limit.
@@ -393,6 +424,9 @@ test("always selects absolute nono, immutable profile and distinct raw Pi, prese
   const command = launch(args, { NONO_CAP_FILE: "/forged/capability.json" });
   assert.equal(command[0], nono);
   assert.deepEqual(command.slice(1, 4), ["run", "--profile", profile]);
+  const workspaces = join(realpathSync(home), ".local", "state", "pi-workspaces");
+  const [id] = readdirSync(workspaces);
+  const storage = join(workspaces, id);
   assert.deepEqual(command.slice(command.indexOf("--") + 1), [
     envBinary, "--",
     `PI_LOCKFILE_DIR=${join(home, ".cache", "pi", "locks")}`,
@@ -401,6 +435,8 @@ test("always selects absolute nono, immutable profile and distinct raw Pi, prese
     `UV_CACHE_DIR=${join(home, ".cache", "pi", "uv")}`,
     `UV_PYTHON_INSTALL_DIR=${join(home, ".cache", "pi", "uv-python")}`,
     `UV_TOOL_DIR=${join(home, ".cache", "pi", "uv-tools")}`,
+    `XDG_CACHE_HOME=${join(storage, "cache")}`,
+    `XDG_STATE_HOME=${join(storage, "state")}`,
     "PI_NONO_MODE=sandboxed",
     "JITI_FS_CACHE=false",
     "NODE_OPTIONS=--disable-warning=UNDICI-EHPA", raw, ...args,
@@ -966,16 +1002,19 @@ test("sandbox handoff uses literal assignments and does not load shell or Node p
   writeFileSync(preload, `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(marker)}, "injected");\n`);
   const literals = ["a prompt with spaces", "", "--no-sandbox", "'; touch injected", "æøå", "key=value"];
   const probe = `
-    const names = ["GH_CONFIG_DIR", "npm_config_cache", "UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR", "UV_TOOL_DIR", "NODE_OPTIONS", "GH_TOKEN", "HTTPS_PROXY", "PI_NVIM_SOCKET"];
+    const names = ["XDG_CACHE_HOME", "XDG_STATE_HOME", "GH_CONFIG_DIR", "npm_config_cache", "UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR", "UV_TOOL_DIR", "NODE_OPTIONS", "GH_TOKEN", "HTTPS_PROXY", "PI_NVIM_SOCKET"];
     console.log(JSON.stringify({ pid: process.pid, args: process.argv.slice(1), environment: Object.fromEntries(names.map(name => [name, process.env[name]])) }));
   `;
-  const command = sandboxRuntimeCommand(home, process.execPath, envBinary);
+  const command = sandboxRuntimeCommand(home, process.execPath, envBinary, {
+    XDG_CACHE_HOME: join(home, "cache"), XDG_STATE_HOME: join(home, "state"),
+  });
   assert.equal(command[0], envBinary);
   const child = spawnSync(command[0], [...command.slice(1), "-e", probe, "--", ...literals], {
     env: {
       ...process.env, PATH: "/untrusted", HOME: home, BASH_ENV: shell, ENV: shell,
       PI_NVIM_SOCKET: "/host/nvim.sock",
       NODE_OPTIONS: `--import=${preload}`, GH_CONFIG_DIR: "/host/credentials",
+      XDG_CACHE_HOME: "/host/cache", XDG_STATE_HOME: "/host/state",
       GH_TOKEN: "synthetic-proxy-placeholder", HTTPS_PROXY: "http://127.0.0.1:12345",
     },
     encoding: "utf8", timeout: 15000,
@@ -986,6 +1025,8 @@ test("sandbox handoff uses literal assignments and does not load shell or Node p
   assert.equal(result.pid, child.pid);
   assert.deepEqual(result.args, literals);
   assert.deepEqual(result.environment, {
+    XDG_CACHE_HOME: join(home, "cache"),
+    XDG_STATE_HOME: join(home, "state"),
     GH_CONFIG_DIR: join(home, ".cache", "pi", "gh"),
     npm_config_cache: join(home, ".cache", "pi", "npm"),
     UV_CACHE_DIR: join(home, ".cache", "pi", "uv"),
@@ -1000,7 +1041,9 @@ test("sandbox handoff uses literal assignments and does not load shell or Node p
 
 test("sandbox handoff preserves child exit status and terminating signal", () => {
   const { home } = fixture();
-  const command = sandboxRuntimeCommand(home, process.execPath, envBinary);
+  const command = sandboxRuntimeCommand(home, process.execPath, envBinary, {
+    XDG_CACHE_HOME: join(home, "cache"), XDG_STATE_HOME: join(home, "state"),
+  });
   for (const [probe, status, signal] of [
     ["process.exit(7)", 7, null],
     ['process.kill(process.pid, "SIGTERM")', null, "SIGTERM"],

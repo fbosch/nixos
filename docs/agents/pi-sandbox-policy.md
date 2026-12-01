@@ -29,6 +29,12 @@ To edit Pi resources:
 
 Runtime data remains mutable and can be corrupted by an agent. Arbitrary project files and host-executed development scripts are separate trust boundaries. This change does not make those files trusted, prevent all denial of service, or prevent a host process from modifying Pi's resources.
 
+## Persistent workspace cache and state
+
+Confined Pi and its tools receive writable `XDG_CACHE_HOME` and `XDG_STATE_HOME` under `~/.local/state/pi-workspaces/<id>/{cache,state}`. The ID is derived from the canonical Git checkout root, or the canonical launch directory outside Git. Starting in a checkout subdirectory reuses that checkout's storage; separate worktrees get separate storage. Both directories survive restarts. Only `cache` is disposable.
+
+The launcher sets these variables after confinement. They do not redirect nono's supervisor state or affect raw Pi. Existing host-cache grants and tool-specific locations are unchanged. This redirects XDG-aware tools but neither migrates existing state nor remaps hardcoded paths such as `~/.local/state/<tool>`.
+
 ## Image opening on Linux
 
 Sandboxed image clicks use the existing desktop broker instead of launching `xdg-open` inside confinement. The agent still cannot connect directly to session D-Bus. Unsandboxed Linux sessions keep the native opener, and macOS retains its existing `open` path.
