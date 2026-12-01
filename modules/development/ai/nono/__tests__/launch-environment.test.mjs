@@ -16,6 +16,12 @@ test("a project .envrc cannot set any host-only variable", () => {
   assert.equal(session.PROJECT_ONLY, "kept");
 });
 
+test("a project .envrc cannot redirect nono's supervisor state", () => {
+  const host = { HOME: home, XDG_STATE_HOME: "/host/state" };
+  const session = sessionEnvironment(host, { ...host, XDG_STATE_HOME: "/project/state" }, home, "linux");
+  assert.equal(session.XDG_STATE_HOME, "/host/state");
+});
+
 test("socket endpoints chosen by a project never reach the session", () => {
   const session = sessionEnvironment({ HOME: home }, { HOME: home, PI_NVIM_ASK_SOCKET: "/run/user/1/bus", SSH_AUTH_SOCK: "/var/run/docker.sock", HERDR_SOCKET_PATH: "/run/podman/podman.sock" }, home, "linux");
   for (const name of ["PI_NVIM_ASK_SOCKET", "SSH_AUTH_SOCK", "HERDR_SOCKET_PATH"]) assert.equal(session[name], undefined, name);

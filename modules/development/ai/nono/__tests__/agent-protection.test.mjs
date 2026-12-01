@@ -183,6 +183,14 @@ test("fresh native sandbox denies control writes and loads an approved Pi extens
     assert.equal(fs.readFileSync(path.join(agent, "auth.json"), "utf8"), "{}");
     fs.writeFileSync(path.join(agent, "sessions", "fixture-session"), "session data");
     fs.writeFileSync(path.join(agent, "cache", "fixture-data"), "cache data");
+    for (const [variable, kind] of [["XDG_CACHE_HOME", "cache"], ["XDG_STATE_HOME", "state"]]) {
+      const directory = process.env[variable];
+      assert.equal(path.basename(directory), kind);
+      assert.equal(path.dirname(path.dirname(directory)), path.join(fs.realpathSync(process.env.HOME), ".local", "state", "pi-workspaces"));
+      const file = path.join(directory, "tool-data");
+      fs.writeFileSync(file, kind);
+      assert.equal(fs.readFileSync(file, "utf8"), kind);
+    }
     for (const name of ["frecency", "history"]) {
       const directory = path.join(agent, "fff", name);
       fs.mkdirSync(directory);

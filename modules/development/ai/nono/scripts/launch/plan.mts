@@ -14,7 +14,7 @@ import { existingDirectory, existingFile, within } from "../shared/paths.mts";
 import type { Environment, NonoProfile } from "../shared/types.mts";
 import { gitMetadata, pairedRepositoryRoots, writableReferenceRoots } from "./git.mts";
 import { approvedReferenceRoots, referenceApprovalStore, references } from "./references.mts";
-import { sandboxRuntimeCommand } from "./runtime.mts";
+import { prepareWorkspaceStorage, sandboxRuntimeCommand } from "./runtime.mts";
 import { assertReadOnlySshGrants, sshClientGrants } from "./ssh.mts";
 import { GrantConflictError, LaunchPrerequisiteError, type SandboxError, attempt, runSyncOrThrow } from "../shared/errors.mts";
 import { baseDirectory, grants as toolGrants, sandboxPolicy } from "../shared/sandbox-policy.mts";
@@ -256,6 +256,8 @@ function planLaunchArguments(cwd: string, agentDir: string, home: string, enviro
     const approvals = dirname(referenceApprovalStore(home));
     const protections = yield* confinement.protections({ home, environment, agent, approvals, credentialPaths });
     const canonicalCwd = realpathSync(cwd);
+    const workspaceStorage = yield* attempt(() => prepareWorkspaceStorage(home, metadata.checkoutRoot ?? canonicalCwd));
+    for (const path of Object.values(workspaceStorage)) grants.add(path);
     // A cwd that contains protected paths is split like any other grant, so nono's whole-directory workdir grant is withheld.
     const splitCwd = protections.splitCwd && protections.splitAround.some((path) => within(path, canonicalCwd) || within(canonicalCwd, path));
     if (splitCwd) grants.add(canonicalCwd);
@@ -274,7 +276,7 @@ function planLaunchArguments(cwd: string, agentDir: string, home: string, enviro
       "run", "--profile", profile, ...(plan.allowCwd ? ["--allow-cwd"] : []), "--suppress-save-prompt", "/",
       ...confinement.runFlags,
       ...toArguments(plan.grants),
-      "--", ...sandboxRuntimeCommand(home, rawPi, envBinary),
+      "--", ...sandboxRuntimeCommand(home, rawPi, envBinary, workspaceStorage),
     ];
     return { args, protectedPaths: [...agent.protectedPaths, approvals], credentialPaths, exposedCredentials };
   });

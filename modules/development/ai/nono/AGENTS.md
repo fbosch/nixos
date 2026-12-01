@@ -72,4 +72,5 @@ Host-side launcher, credential boundary and IPC brokers that confine Pi under no
 ## References
 
 - Read before changing grants, credentials or network policy: `docs/agents/pi-sandbox-policy.md`
+- When exploring nono sandbox mechanics, consult Flatpak’s [sandbox permissions](https://docs.flatpak.org/en/latest/sandbox-permissions.html) and [XDG directory conventions](https://docs.flatpak.org/en/latest/conventions.html#xdg-base-directories) as design references. Verify that nono can enforce the intended behavior on both Landlock and Seatbelt before adopting a pattern.
 - Read before adding or changing an IPC capability: `docs/agents/pi-ipc-capabilities.md`

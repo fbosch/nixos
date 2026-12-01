@@ -91,6 +91,8 @@ export const hostOnlyVariables = [
   "HERDR_ENV", "HERDR_SOCKET_PATH", "HERDR_PANE_ID", "PI_NVIM_HERDR_PANE_ID", "WAYLAND_DISPLAY",
   // Directories that receive grants: runtime entries, and the profile's $TMPDIR read grant.
   "XDG_RUNTIME_DIR", "TMPDIR",
+  // Nono resolves protected supervisor storage before the child receives private XDG paths.
+  "XDG_STATE_HOME",
   // Tool-state locations that receive writable grants.
   "PI_HASHLINE_DIR", "FFF_FRECENCY_DB", "FFF_HISTORY_DB",
 ] as const;
