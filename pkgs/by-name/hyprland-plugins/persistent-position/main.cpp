@@ -1,6 +1,10 @@
 #include "position_writer.hpp"
 
 #include <hyprland/src/config/ConfigValue.hpp>
+#include <hyprland/src/config/lua/types/LuaConfigBool.hpp>
+#include <hyprland/src/config/lua/types/LuaConfigString.hpp>
+#include <hyprland/src/config/values/types/BoolValue.hpp>
+#include <hyprland/src/config/values/types/StringValue.hpp>
 #include <hyprland/src/desktop/rule/Engine.hpp>
 #include <hyprland/src/desktop/rule/windowRule/WindowRule.hpp>
 #include <hyprland/src/desktop/rule/windowRule/WindowRuleEffectContainer.hpp>
@@ -43,11 +47,11 @@ namespace {
 
     struct Policy {
         std::string id;
-        bool global = false;
-        bool restoreSize = true;
-        bool forceWindowed = true;
-        bool genericGeometry = true;
-        bool restoreMonitor = false;
+        bool global;
+        bool restoreSize;
+        bool forceWindowed;
+        bool genericGeometry;
+        bool restoreMonitor;
     };
 
     constexpr std::array<std::string_view, 6> EFFECTS = {
@@ -56,7 +60,6 @@ namespace {
     };
     std::array<Desktop::Rule::CWindowRuleEffectContainer::storageType, EFFECTS.size()> g_effectIds{};
     bool g_effectsRegistered = false;
-    size_t g_registeredEffectCount = 0;
     std::set<std::string> g_invalidPolicies;
 
     void invalidEffect(size_t index, std::string_view value) {
@@ -68,56 +71,60 @@ namespace {
             std::fprintf(stderr, "persistent-position: invalid native rule effect %s\n", key.c_str());
     }
 
-    std::optional<bool> parseBoolean(std::string_view value) {
-        if (value == "true") return true;
-        if (value == "false") return false;
-        return std::nullopt;
+    constexpr size_t FIRST_BOOLEAN_EFFECT = 2;
+
+    struct RuleValues {
+        std::optional<std::string> remember;
+        std::optional<std::string> profile;
+        std::array<std::optional<bool>, EFFECTS.size() - FIRST_BOOLEAN_EFFECT> overrides;
+    };
+
+    void readEffects(Desktop::Rule::CWindowRule& rule, RuleValues& values) {
+        for (const auto& effect : rule.effects()) {
+            const auto found = std::ranges::find(g_effectIds, effect.key);
+            if (found == g_effectIds.end()) continue;
+            const auto* typed = std::get_if<Desktop::Rule::STypedRuleValue>(&effect.value);
+            if (!typed) continue;
+            const auto i = static_cast<size_t>(found - g_effectIds.begin());
+            if (i < FIRST_BOOLEAN_EFFECT) {
+                if (auto* value = dynamic_cast<Config::Lua::CLuaConfigString*>(typed->parsed.get()))
+                    (i == 0 ? values.remember : values.profile) = value->parsed();
+            } else if (auto* value = dynamic_cast<Config::Lua::CLuaConfigBool*>(typed->parsed.get())) {
+                values.overrides[i - FIRST_BOOLEAN_EFFECT] = value->parsed();
+            }
+        }
     }
 
     // Resolve effects in compositor declaration order. Native rules own matching, enablement,
     // negative regexes, and the last value for each custom effect; no selector mirror is kept.
     std::optional<Policy> matching(PHLWINDOW window) {
         if (!window || !g_effectsRegistered) return std::nullopt;
-        std::array<std::optional<std::string>, EFFECTS.size()> values;
+        RuleValues values;
         for (const auto& rule : Desktop::Rule::ruleEngine()->rules()) {
             if (rule->type() != Desktop::Rule::RULE_TYPE_WINDOW) continue;
             auto wr = reinterpretPointerCast<Desktop::Rule::CWindowRule>(rule);
-            if (!wr->matches(window, true)) continue;
-            for (const auto& effect : wr->effects())
-                for (size_t i = 0; i < g_effectIds.size(); ++i)
-                    if (effect.key == g_effectIds[i]) values[i] = effect.raw;
+            if (wr->matches(window, true)) readEffects(*wr, values);
         }
-        if (!values[0]) return std::nullopt;
-        if (!validKey(*values[0])) { invalidEffect(0, *values[0]); return std::nullopt; }
-        Policy policy{.id = *values[0]};
-        if (values[1]) {
-            if (*values[1] != "pip" && *values[1] != "ordinary") {
-                invalidEffect(1, *values[1]); return std::nullopt;
-            }
-            if (*values[1] == "pip") {
-                policy.global = true;
-                policy.restoreSize = false;
-                policy.forceWindowed = false;
-                policy.genericGeometry = false;
-                policy.restoreMonitor = true;
-            }
+        if (!values.remember) return std::nullopt;
+        if (!validKey(*values.remember)) { invalidEffect(0, *values.remember); return std::nullopt; }
+        if (values.profile && *values.profile != "pip" && *values.profile != "ordinary") {
+            invalidEffect(1, *values.profile); return std::nullopt;
         }
-        auto overrideBoolean = [&](size_t i, bool& target) {
-            if (!values[i]) return true;
-            auto parsed = parseBoolean(*values[i]);
-            if (!parsed) { invalidEffect(i, *values[i]); return false; }
-            target = *parsed;
-            return true;
+        const bool pip = values.profile == "pip";
+        const auto& [perMonitor, restoreSize, forceWindowed, restoreMonitor] = values.overrides;
+        Policy policy{
+            .id = *values.remember,
+            .global = !perMonitor.value_or(!pip),
+            .restoreSize = restoreSize.value_or(!pip),
+            .forceWindowed = forceWindowed.value_or(!pip),
+            .genericGeometry = !pip,
+            .restoreMonitor = restoreMonitor.value_or(pip),
         };
-        bool perMonitor = !policy.global;
-        if (!overrideBoolean(2, perMonitor) || !overrideBoolean(3, policy.restoreSize) ||
-            !overrideBoolean(4, policy.forceWindowed) || !overrideBoolean(5, policy.restoreMonitor)) return std::nullopt;
-        policy.global = !perMonitor;
         // PiP has one fixed authority; optional generic overrides cannot turn it into a capture policy.
-        if (!policy.genericGeometry && (!policy.global || policy.restoreSize || policy.forceWindowed || !policy.restoreMonitor)) {
+        if (pip && (!policy.global || policy.restoreSize || policy.forceWindowed || !policy.restoreMonitor)) {
             invalidEffect(1, "pip with incompatible overrides"); return std::nullopt;
         }
-        if (policy.genericGeometry && policy.restoreMonitor) {
+        if (!pip && policy.restoreMonitor) {
             invalidEffect(5, "ordinary with restore_monitor=true"); return std::nullopt;
         }
         return policy;
@@ -127,32 +134,23 @@ namespace {
         std::optional<std::string> id;
         for (const auto& rule : Desktop::Rule::ruleEngine()->rules()) {
             if (rule->type() != Desktop::Rule::RULE_TYPE_WINDOW || !rule->isEnabled()) continue;
-            auto wr = reinterpretPointerCast<Desktop::Rule::CWindowRule>(rule);
-            std::optional<std::string> remember, profile;
-            for (const auto& effect : wr->effects()) {
-                if (effect.key == g_effectIds[0]) remember = effect.raw;
-                if (effect.key == g_effectIds[1]) profile = effect.raw;
+            RuleValues values;
+            readEffects(*reinterpretPointerCast<Desktop::Rule::CWindowRule>(rule), values);
+            if (values.profile != "pip") continue;
+            if (!values.remember || !validKey(*values.remember)) {
+                invalidEffect(0, values.remember.value_or("missing")); return std::nullopt;
             }
-            if (profile != "pip") continue;
-            if (!remember || !validKey(*remember)) {
-                invalidEffect(0, remember.value_or("missing")); return std::nullopt;
-            }
-            std::array<std::optional<std::string>, EFFECTS.size()> overrides;
-            for (const auto& effect : wr->effects())
-                for (size_t i = 2; i < EFFECTS.size(); ++i)
-                    if (effect.key == g_effectIds[i]) overrides[i] = effect.raw;
             bool valid = true;
-            for (size_t i = 2; i < EFFECTS.size(); ++i) {
-                if (!overrides[i]) continue;
-                const auto parsed = parseBoolean(*overrides[i]);
-                const bool required = i == 5;
-                if (!parsed || *parsed != required) {
-                    invalidEffect(i, *overrides[i]);
+            for (size_t i = 0; i < values.overrides.size(); ++i) {
+                const auto value = values.overrides[i];
+                const bool required = i == values.overrides.size() - 1;
+                if (value && *value != required) {
+                    invalidEffect(i + FIRST_BOOLEAN_EFFECT, *value ? "true" : "false");
                     valid = false;
                 }
             }
-            if (!valid || (id && *id != *remember)) return std::nullopt;
-            id = *remember;
+            if (!valid || (id && *id != *values.remember)) return std::nullopt;
+            id = std::move(values.remember);
         }
         return id;
     }
@@ -517,9 +515,6 @@ namespace {
         std::string error;
         if (!g_writer.drain(error)) warning(error.c_str());
         g_writer.stop();
-        for (size_t i = 0; i < g_registeredEffectCount; ++i)
-            Desktop::Rule::windowEffects()->unregisterEffect(g_effectIds[i]);
-        g_registeredEffectCount = 0;
         g_effectsRegistered = false;
         g_invalidPolicies.clear();
         g_records.clear(); g_path.clear();
@@ -540,17 +535,17 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
         throw std::runtime_error("persistent-position: Lua registration failed");
     }
     for (size_t i = 0; i < EFFECTS.size(); ++i) {
-        if (Desktop::Rule::windowEffects()->get(EFFECTS[i])) {
+        SP<Config::Values::IValue> value;
+        if (i < FIRST_BOOLEAN_EFFECT)
+            value = makeShared<Config::Values::CStringValue>(EFFECTS[i].data(), "Persistent window placement", "");
+        else
+            value = makeShared<Config::Values::CBoolValue>(EFFECTS[i].data(), "Persistent window placement", false);
+        const auto id = HyprlandAPI::addWindowEffect(handle, std::string(EFFECTS[i]), std::move(value));
+        if (!id) {
             cleanup();
-            throw std::runtime_error("persistent-position: native effect name already registered");
-        }
-        const auto id = Desktop::Rule::windowEffects()->registerEffect(std::string(EFFECTS[i]));
-        if (!id || Desktop::Rule::windowEffects()->get(id) != EFFECTS[i]) {
-            cleanup();
-            throw std::runtime_error("persistent-position: native effect registration failed");
+            throw std::runtime_error(std::format("persistent-position: failed to register native effect {}", EFFECTS[i]));
         }
         g_effectIds[i] = id;
-        ++g_registeredEffectCount;
     }
     g_effectsRegistered = true;
     const auto source = ::dlsym(RTLD_DEFAULT, "_ZN7Desktop4Rule21CWindowRuleApplicator15readStaticRulesEb");

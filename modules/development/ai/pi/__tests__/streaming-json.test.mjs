@@ -105,7 +105,9 @@ async function runProvider(t, api, inputs, finals = inputs) {
   const { stream } = await importAi(`api/${api}.js`);
   const events = [...eventsFor(api, inputs, finals)];
   let requests = 0;
+  const transport = {};
   if (api === "bedrock-converse-stream") {
+    // Bedrock rejects custom fetch and uses the AWS SDK's transport instead.
     const require = createRequire(join(aiRoot, "package.json"));
     const { BedrockRuntimeClient } = require("@aws-sdk/client-bedrock-runtime");
     const send = BedrockRuntimeClient.prototype.send;
@@ -114,17 +116,18 @@ async function runProvider(t, api, inputs, finals = inputs) {
       return { $metadata: {}, stream: (async function* () { yield* events; })() };
     };
     t.after(() => { BedrockRuntimeClient.prototype.send = send; });
-  }
-  const eventStream = stream(model(api), context, {
-    apiKey: "fixture-key", region: "us-east-1", env: {},
-    fetch: async (input) => {
+  } else {
+    transport.fetch = async (input) => {
       assert.equal(new URL(typeof input === "string" ? input : input.url ?? input.href).hostname, "pi-stream-test.invalid");
       requests++;
       const body = events.map((event) =>
         (api === "anthropic-messages" ? `event: ${event.type}\n` : "") + `data: ${JSON.stringify(event)}\n\n`,
       ).join("") + "data: [DONE]\n\n";
       return new Response(body, { headers: { "Content-Type": "text/event-stream" } });
-    },
+    };
+  }
+  const eventStream = stream(model(api), context, {
+    apiKey: "fixture-key", region: "us-east-1", env: {}, ...transport,
     // Let consumers observe each preview before the provider mutates the shared message again.
     onProviderStreamEvent: () => new Promise((resolve) => setImmediate(resolve)),
   });
@@ -140,7 +143,7 @@ async function runProvider(t, api, inputs, finals = inputs) {
     }
   }
   const result = await eventStream.result();
-  assert.equal(requests, 1);
+  assert.equal(requests, 1, result.errorMessage);
   assert.equal(result.stopReason, "toolUse", result.errorMessage);
   assert.deepEqual(deltas.map((parts) => parts.join("")), inputs, "raw delta events remain lossless and ordered");
   assert.equal(ended.length, inputs.length);
