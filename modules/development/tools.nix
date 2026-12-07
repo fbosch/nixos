@@ -17,6 +17,7 @@ let
     {
       environment.systemPackages =
         (with pkgs; [
+          apm-cli
           tree-sitter
           stylua
           luarocks
