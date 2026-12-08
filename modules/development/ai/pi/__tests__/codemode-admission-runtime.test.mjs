@@ -145,6 +145,7 @@ test("the SDK extension forwards worker lifecycle telemetry", { timeout: 10000 }
     getAllTools: () => [],
     getSettings: () => ({}),
     appendEntry() {},
+    on() {},
   });
   const result = await tool.execute("sdk-admission", { code: "return 42;" }, undefined, undefined, {
     tools: [], sessionManager: { getBranch: () => [], getSessionId: () => "sdk-session" },

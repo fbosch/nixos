@@ -1,19 +1,29 @@
 diff --git a/packages/coding-agent/src/extensions/mcp/index.ts b/packages/coding-agent/src/extensions/mcp/index.ts
+index 05be5cb..dfd37a1 100644
 --- a/packages/coding-agent/src/extensions/mcp/index.ts
 +++ b/packages/coding-agent/src/extensions/mcp/index.ts
-@@ -4,9 +4,8 @@
+@@ -4,14 +4,12 @@
   * Connects the servers from `mcp.json` and the servers extensions register with
   * `pi.registerMcpServer()` when a session starts, and servers registered later right away. A server
   * in `mcp.json` takes precedence over a registered server of the same name. Connections run in the
 - * background: the first prompt waits only for servers with `direct` tools, and codemode scripts,
 - * `tool_search`, and the resource tools wait for the servers they need when they run. Tools are
 - * registered as `mcp__<server>__<tool>`. By default (`"exposure": "codemode"`) the tools are only
+- * callable from codemode scripts, which keeps MCP tools out of the model's tool declarations: the
+- * prompt lists each server as a namespace (in the `mcp_servers` section until it is connected, then
+- * in the `codemode` section) and scripts look up its tools with `api()`. The codemode tool is
+- * activated for that unless `autoEnableCodemode` is false. `"deferred"` declares the tools to the
+- * model once the `tool_search` tool loads them, and activates `tool_search` instead of codemode.
 + * background without holding up prompts, discovery, or the manager. Only connected servers offer
 + * tools, registered as `mcp__<server>__<tool>`. By default (`"exposure": "codemode"`) the tools are only
-  * callable from codemode scripts, which keeps MCP tools out of the model's tool declarations and
-  * the codemode description: scripts find the tools with `searchTools()` and the server instructions
-  * with `describeNamespace()`. The codemode tool is activated for that unless `autoEnableCodemode` is
-@@ -21,7 +20,7 @@
++ * callable from codemode scripts, which keeps MCP tools out of the model's tool declarations and
++ * scripts look up the tools with `api()`. The codemode tool is activated for that unless `autoEnableCodemode` is
++ * false. `"deferred"` declares the tools to the model once the `tool_search` tool loads them, and
++ * activates `tool_search` instead of codemode.
+  * `"exposure": "direct"` declares them to the model right away, and `"hidden"` makes them
+  * unreachable. `toolExposure` overrides the exposure of single tools. Servers with resources are
+  * reached through Codex's `list_mcp_resources`, `list_mcp_resource_templates`, and
+@@ -21,7 +19,7 @@
   * extensions apply to MCP tools the same way they do to built-in tools.
   *
   * Problems found at startup (config errors, failed connections, servers that need a sign-in) are
@@ -22,7 +32,7 @@ diff --git a/packages/coding-agent/src/extensions/mcp/index.ts b/packages/coding
   * their exposure; the last two are saved to the `mcp.json` that defines the server, or apply to the
   * current session for registered servers.
   */
-@@ -52,12 +51,7 @@
+@@ -59,12 +57,7 @@ import {
  	updateMcpServerConfig,
  } from "./config.ts";
  import type { McpOAuthCredentialStore, McpSignInPrompt } from "./oauth.ts";
@@ -36,7 +46,7 @@ diff --git a/packages/coding-agent/src/extensions/mcp/index.ts b/packages/coding
  import { loadMcpRuntime } from "./runtime.lazy.ts";
  import type * as McpRuntime from "./runtime.ts";
  import type { McpServerConnection, McpServerLog, McpTransportFactory } from "./runtime.ts";
-@@ -82,21 +76,9 @@
+@@ -89,22 +82,10 @@ export interface McpExtensionOptions {
  	 * `source`. Defaults to editing that `mcp.json`.
  	 */
  	updateConfig?: (entry: McpServerEntry, patch: McpServerConfigPatch) => void;
@@ -48,7 +58,7 @@ diff --git a/packages/coding-agent/src/extensions/mcp/index.ts b/packages/coding
 +	/** Connections run in the background; this option is ignored. */
  	startupWaitMs?: number;
  }
--
+ 
 -const DEFAULT_STARTUP_WAIT_MS = 10_000;
 -
 -const RESOURCE_TOOL_NAMES: ReadonlySet<string> = new Set([
@@ -56,39 +66,47 @@ diff --git a/packages/coding-agent/src/extensions/mcp/index.ts b/packages/coding
 -	LIST_MCP_RESOURCE_TEMPLATES_TOOL,
 -	READ_MCP_RESOURCE_TOOL,
 -]);
- 
+-
  /** A configured server. Disabled servers have no connection. */
  interface McpServer {
-@@ -139,11 +121,6 @@
- /** Exposures the server's tools can have, known from its config before it connects. */
- function configuredExposures(entry: McpServerEntry): Set<McpExposure> {
- 	return new Set([exposureOf(entry), ...Object.values(entry.config.toolExposure ?? {})]);
--}
+ 	entry: McpServerEntry;
+@@ -155,12 +136,6 @@ function configuredExposures(entry: McpServerEntry): Set<McpExposure> {
+ function isDemoted(entry: McpServerEntry, tool: McpTool): boolean {
+ 	return getMcpToolExposure(entry.config, tool.name) === "direct" && !isMcpInputSchemaDeclarable(tool.inputSchema);
+ }
 -
 -/** Whether some of the server's tools are declared to the model, so the first prompt waits for them. */
 -function hasDirectTools(entry: McpServerEntry): boolean {
 -	return configuredExposures(entry).has("direct");
- }
- 
+-}
+-
  /** Whether some of the server's tools are reached through codemode or tool_search. */
-@@ -220,16 +197,6 @@
+ function hasIndirectTools(entry: McpServerEntry): boolean {
+ 	const exposures = configuredExposures(entry);
+@@ -232,22 +207,6 @@ export function renderServersSection(servers: readonly McpServerListing[]): stri
  	return [intro, ...lines, ...omitted(listed.length - kept)].join("\n");
  }
  
 -/**
 - * Whether a call that reaches `reach` (see `ToolDefinition.reachesTools`) needs the server: it
-- * reaches every tool, or one of its words contains the server's namespace.
+- * reaches every tool, or one of its words contains the server's namespace, compared without case
+- * and punctuation as codemode resolves members (`tools.MCP__Docs__search` calls `mcp__docs__search`).
 - */
 -function reachesServer(reach: "all" | readonly string[], server: string): boolean {
 -	if (reach === "all") return true;
--	const namespace = mcpNamespace(server);
--	return reach.some((word) => word.includes(namespace));
+-	const namespace = comparable(mcpNamespace(server));
+-	return reach.some((word) => comparable(word).includes(namespace));
+-}
+-
+-/** A name without case and punctuation, as codemode compares member names. */
+-function comparable(name: string): string {
+-	return name.toLowerCase().replace(/[^a-z0-9]/g, "");
 -}
 -
  /** Short state for lists and the startup report. `withError` appends the first line of a failure. */
  function describeState(server: McpServer, withError = true): string {
  	if (!isEnabled(server)) return "disabled";
-@@ -290,10 +258,6 @@
+@@ -307,10 +266,6 @@ export function createMcpExtension(options: McpExtensionOptions = {}): Extension
  		let autoEnableCodemode = true;
  		/** Whether the "codemode tools unreachable" warning was shown since the session started. */
  		let warnedUnreachable = false;
@@ -99,7 +117,7 @@ diff --git a/packages/coding-agent/src/extensions/mcp/index.ts b/packages/coding
  		/** Working directory of the session, for stdio servers. */
  		let sessionCwd = process.cwd();
  		let credentials = options.credentials;
-@@ -328,9 +292,11 @@
+@@ -345,9 +300,11 @@ export function createMcpExtension(options: McpExtensionOptions = {}): Extension
  			void task.finally(() => backgroundActions.delete(task));
  			return work;
  		};
@@ -111,7 +129,7 @@ diff --git a/packages/coding-agent/src/extensions/mcp/index.ts b/packages/coding
  		};
  		const subscribe = (listener: () => void) => {
  			listeners.add(listener);
-@@ -604,50 +570,19 @@
+@@ -633,56 +590,23 @@ export function createMcpExtension(options: McpExtensionOptions = {}): Extension
  			return ready;
  		};
  
@@ -120,7 +138,18 @@ diff --git a/packages/coding-agent/src/extensions/mcp/index.ts b/packages/coding
 -			for (;;) {
 -				const ready = waiting.flatMap((server) =>
 -					isEnabled(server) && servers.includes(server) && server.ready ? [{ server, ready: server.ready }] : [],
--				);
++		/** Report live connection health without waiting for other servers to settle. */
++		const publishFooterStatus = (ctx: ExtensionContext) => {
++			if (!ctx.hasUI) return;
++			const enabled = servers.filter(isEnabled);
++			const connected = enabled.filter((server) => server.connection?.state === "connected").length;
++			const attention =
++				configErrors.length > 0 ||
++				enabled.some(
++					(server) =>
++						["failed", "needs-auth", "disconnected"].includes(server.connection?.state ?? "") ||
++						server.connection?.tools.some((tool) => isDemoted(server.entry, tool)),
+ 				);
 -				if (ready.length === 0 || signal?.aborted) return;
 -				let onAbort: (() => void) | undefined;
 -				await Promise.race([
@@ -154,19 +183,17 @@ diff --git a/packages/coding-agent/src/extensions/mcp/index.ts b/packages/coding
 -				const state = server.connection?.state;
 -				if (state === "needs-auth" || state === "failed")
 -					lines.push(`${server.entry.name}: ${describeState(server)}`);
+-				const demoted = (server.connection?.tools ?? []).filter((tool) => isDemoted(server.entry, tool));
+-				if (demoted.length > 0) {
+-					lines.push(
+-						`${server.entry.name}: ${demoted.map((tool) => tool.name).join(", ")} only reachable from codemode (parameter names providers reject)`,
+-					);
+-				}
 -			}
 -			if (lines.length === 0) return;
 -			ctx.ui.notify(
 -				`MCP servers need attention:\n${lines.map((line) => `  ${line}`).join("\n")}\nRun /mcp to fix.`,
 -				"warning",
-+		/** Report live connection health without waiting for other servers to settle. */
-+		const publishFooterStatus = (ctx: ExtensionContext) => {
-+			if (!ctx.hasUI) return;
-+			const enabled = servers.filter(isEnabled);
-+			const connected = enabled.filter((server) => server.connection?.state === "connected").length;
-+			const attention =
-+				configErrors.length > 0 ||
-+				enabled.some((server) => ["failed", "needs-auth", "disconnected"].includes(server.connection?.state ?? ""));
 +			ctx.ui.setStatus(
 +				"mcp",
 +				enabled.length === 0 && !attention
@@ -175,7 +202,7 @@ diff --git a/packages/coding-agent/src/extensions/mcp/index.ts b/packages/coding
  			);
  		};
  
-@@ -1114,7 +1049,7 @@
+@@ -1149,7 +1073,7 @@ export function createMcpExtension(options: McpExtensionOptions = {}): Extension
  			projectConfig = loaded.projectConfig;
  			autoEnableCodemode = loaded.autoEnableCodemode ?? true;
  			warnedUnreachable = false;
@@ -184,7 +211,7 @@ diff --git a/packages/coding-agent/src/extensions/mcp/index.ts b/packages/coding
  			sessionCwd = ctx.cwd;
  			modelRegistry = ctx.modelRegistry;
  			session = new AbortController();
-@@ -1124,20 +1059,19 @@
+@@ -1159,20 +1083,19 @@ export function createMcpExtension(options: McpExtensionOptions = {}): Extension
  			overridden = registered.overridden;
  			servers = [...loaded.servers.map((entry) => ({ entry })), ...registered.servers];
  			emitChange();
@@ -209,7 +236,7 @@ diff --git a/packages/coding-agent/src/extensions/mcp/index.ts b/packages/coding
  				})
  				.catch((error: unknown) => {
  					// The session may have been disposed meanwhile, which makes ctx stale.
-@@ -1147,62 +1081,13 @@
+@@ -1182,36 +1105,10 @@ export function createMcpExtension(options: McpExtensionOptions = {}): Extension
  				});
  		});
  
@@ -238,15 +265,29 @@ diff --git a/packages/coding-agent/src/extensions/mcp/index.ts b/packages/coding
 -
  		// Every prompt lists the servers in the `mcp_servers` section as they are when it starts. Pi
  		// appends the section to the conversation when it changed, for example after a server connected.
+-		// When codemode wrote its `codemode` section, which lists the namespaces of the registered tools
+-		// scripts can call, this one lists only the servers without such tools yet: taken before waiting,
+-		// as that section saw them. Servers connected meanwhile stay here until the next prompt. A
+-		// codemode tool that writes no such section leaves every server here.
 -		pi.on("before_agent_start", async (event, ctx) => {
++		// Omit namespaces already advertised in the codemode section.
++		pi.on("before_agent_start", (event, ctx) => {
+ 			const listed = new Set(
+ 				event.systemPromptOptions.sections[CODEMODE_TOOL_NAME] !== undefined
+ 					? pi
+@@ -1220,8 +1117,6 @@ export function createMcpExtension(options: McpExtensionOptions = {}): Extension
+ 							.map((tool) => tool.namespace?.name)
+ 					: [],
+ 			);
 -			await waitForDirectServers(ctx);
-+		pi.on("before_agent_start", (event) => {
+-			// A connected server's demoted tools need codemode.
+ 			ensureDiscoveryActive(ctx);
  			const { sections } = event.systemPromptOptions;
- 			const section = renderServersSection(servers);
- 			if (section) sections[MCP_SERVERS_SECTION] = section;
+ 			const section = renderServersSection(servers.filter((server) => !listed.has(mcpNamespace(server.entry.name))));
+@@ -1229,31 +1124,6 @@ export function createMcpExtension(options: McpExtensionOptions = {}): Extension
  			else delete sections[MCP_SERVERS_SECTION];
--		});
--
+ 		});
+ 
 -		// A tool that reaches other tools (`reachesTools`) waits for the servers it may reach, so their
 -		// tools are registered before it runs: a codemode script for the servers it names, or for every
 -		// server when it searches or enumerates tools, and tool_search for every server. The resource
@@ -270,10 +311,12 @@ diff --git a/packages/coding-agent/src/extensions/mcp/index.ts b/packages/coding
 -				waiting = readyServers.filter((server) => server.entry.name === owner);
 -			}
 -			await waitForServers(waiting, ctx.signal);
- 		});
- 
+-		});
+-
  		// Pick up sign-ins done outside the session, such as `pi mcp login` run by the agent.
-@@ -1243,14 +1128,16 @@
+ 		pi.on("turn_start", async (_event, ctx) => {
+ 			if (tokensAtSignIn.size > 0) await reconnectSignedIn(ctx);
+@@ -1292,14 +1162,16 @@ export function createMcpExtension(options: McpExtensionOptions = {}): Extension
  				return;
  			}
  			if (signal.aborted) return;
@@ -291,7 +334,7 @@ diff --git a/packages/coding-agent/src/extensions/mcp/index.ts b/packages/coding
  			await Promise.all([...backgroundActions, ...closing.map((connection) => connection.close())]);
  		});
  
-@@ -1282,7 +1169,6 @@
+@@ -1331,7 +1203,6 @@ export function createMcpExtension(options: McpExtensionOptions = {}): Extension
  				if (action === undefined) {
  					if (ctx.mode === "tui") await showMcpManager(ctx, (ui) => manage(ui, ctx));
  					else {
@@ -299,7 +342,7 @@ diff --git a/packages/coding-agent/src/extensions/mcp/index.ts b/packages/coding
  						ctx.ui.notify(formatStatus(), "info");
  					}
  					return;
-@@ -1291,7 +1177,6 @@
+@@ -1340,7 +1211,6 @@ export function createMcpExtension(options: McpExtensionOptions = {}): Extension
  					ctx.ui.notify(MCP_USAGE, "warning");
  					return;
  				}

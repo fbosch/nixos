@@ -38,6 +38,7 @@ const pi = {
   getActiveTools() { return [...state.active]; },
   setActiveTools(names) { state.active = [...names]; state.changes.push([...names]); },
   appendEntry() {},
+  on() {},
   getSettings() { return {}; },
 };
 createToolSearchExtension()(pi);
@@ -96,6 +97,20 @@ function resetState() {
 }
 
 export default async function () {
+  state.tools = [...initialTools, {
+    name: "scriptOnly",
+    description: "Return script-only fixture data",
+    exposure: "codemode",
+    parameters: { type: "object", properties: { "$query": { type: "string" } } },
+    namespace: { name: "chosen" },
+  }];
+  const native = await runSearch({}, undefined, "scriptOnly", 1, undefined, "lookup");
+  assert.deepEqual(native.details.loaded, [], "tool_search must not declare schemas providers reject");
+  const script = await runScript({}, 'const matches = await searchTools("scriptOnly", { mode: "lookup" }); if (matches.length !== 1) throw new Error("script lookup missed"); return await api(matches[0].name);');
+  assert.notEqual(script.isError, true, JSON.stringify(script));
+  assert.match(script.content.map((item) => item.text ?? "").join("\\n"), /scriptOnly/);
+  assert.deepEqual(state.changes, []);
+  resetState();
   for (const frontend of ["tool_search", "codemode"]) {
     resetState();
     const lookupRegistry = {};

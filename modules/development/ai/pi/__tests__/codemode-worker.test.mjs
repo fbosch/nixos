@@ -23,6 +23,7 @@ export default async function () {
     getAllTools: () => [],
     getSettings: () => ({}),
     appendEntry() {},
+    on() {},
   });
   const ctx = {
     tools: [{

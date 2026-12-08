@@ -1,16 +1,29 @@
---- a/packages/coding-agent/src/index.ts
-+++ b/packages/coding-agent/src/index.ts
-@@ -411,6 +411,7 @@
- // Built-in extensions. The CLI loads them; SDK sessions add them to their extension factories.
- export { type CodemodeExtensionOptions, createCodemodeExtension } from "./extensions/codemode/index.ts";
- export type { CodemodeStoreEntryData, CodemodeToolDetails } from "./extensions/codemode/tool.ts";
-+export type { CodemodeAdmissionDetails, CodemodeWorkerEvent } from "./extensions/codemode/worker-admission.ts";
- export type { BeforeModelAvailabilityEvent } from "./core/extensions/types.ts";
- export type { LoadedMcpConfig, McpExposure, McpServerConfig, McpServerEntry } from "./extensions/mcp/config.ts";
- export { createMcpExtension, type McpExtensionOptions, type McpTransportFactory } from "./extensions/mcp/index.ts";
+diff --git a/packages/coding-agent/src/extensions/codemode/execute.ts b/packages/coding-agent/src/extensions/codemode/execute.ts
+index 274ef8d..e833e56 100644
 --- a/packages/coding-agent/src/extensions/codemode/execute.ts
 +++ b/packages/coding-agent/src/extensions/codemode/execute.ts
-@@ -43,72 +43,20 @@
+@@ -23,6 +23,7 @@ import {
+ 	loadQuickJSWasm,
+ 	parseCodemodeSource,
+ 	renderToolSample,
++	toCodemodeIdentifier,
+ } from "@earendil-works/pi-codemode";
+ import { DISCOVERY_GLOBALS, type DiscoveryCatalog, discover } from "@earendil-works/pi-codemode/discovery";
+ import { getCodemodeWorkerSpecifier, getQuickJSWasmPath } from "../../config.ts";
+@@ -31,6 +32,12 @@ import type { SessionEntry } from "../../core/session-manager.ts";
+ import { formatSize, sliceHead, sliceTail } from "../../core/tools/truncate.ts";
+ import { combineUsage } from "../../core/usage-totals.ts";
+ import { writeOutputFile } from "../../utils/output-files.ts";
++import {
++	createToolSearchDocument,
++	DEFAULT_TOOL_SEARCH_LIMIT,
++	rankToolSearch,
++	toolSearchMode,
++} from "../tool-search/tool.ts";
+ import {
+ 	CODEMODE_DOCS_PATH,
+ 	CODEMODE_STORE_ENTRY_TYPE,
+@@ -43,72 +50,20 @@ import {
  	getCodemodeCallableTools,
  	toCodemodeDeclaration,
  } from "./tool.ts";
@@ -91,7 +104,7 @@
  const MODEL_TYPES: ReadonlySet<string> = new Set<ModelType>(["chat", "image", "classifier"]);
  
  function truncateText(text: string, maxChars: number): string {
-@@ -511,7 +459,12 @@
+@@ -544,7 +499,12 @@ export async function executeCodemode(
  		modelUsage = modelUsage ? combineUsage(modelUsage, usage) : usage;
  	};
  
@@ -105,7 +118,7 @@
  	const publish = () => onUpdate?.({ content: [], details: snapshot() });
  	// Show the script as running before its first nested call, so the row's timer starts.
  	publish();
-@@ -551,20 +504,28 @@
+@@ -584,20 +544,28 @@ export async function executeCodemode(
  		},
  	}));
  
@@ -141,7 +154,7 @@
  		return {
  			content: [
  				{ type: "text", text: `Script failed\nWall time ${waited} seconds\nOutput:\n` },
-@@ -574,6 +535,8 @@
+@@ -607,6 +575,8 @@ export async function executeCodemode(
  			isError: true,
  		};
  	}
@@ -150,7 +163,16 @@
  	// The reservation covers the one worker this script starts. A launch that resumes after the result
  	// settled finds it released and starts no worker.
  	let reserved = true;
-@@ -589,15 +552,16 @@
+@@ -617,7 +587,7 @@ export async function executeCodemode(
+ 		sandbox = new CodemodeSandbox({
+ 			tools: sandboxTools,
+ 			globals: [
+-				...createDiscoveryGlobals(callable, options),
++				...createDiscoveryGlobals(callable, samples, options, ctx, signal, addModelUsage),
+ 				...(options.models && ctx
+ 					? createModelGlobals(
+ 							ctx.modelRegistry,
+@@ -630,15 +600,16 @@ export async function executeCodemode(
  						)
  					: []),
  			],
@@ -169,7 +191,7 @@
  			},
  		});
  		const store = ctx ? readCodemodeStore(ctx.sessionManager.getBranch()) : {};
-@@ -606,7 +570,7 @@
+@@ -647,7 +618,7 @@ export async function executeCodemode(
  		await sandbox?.close();
  		if (reserved) {
  			reserved = false;
@@ -178,9 +200,87 @@
  		}
  	}
  	// Calls still marked running were cut off by the script ending, a timeout, or an abort.
+@@ -697,7 +668,21 @@ export async function executeCodemode(
+  * nested tools and their namespaces. The catalog is built on the first call, so scripts that look nothing up do not
+  * pay for it.
+  */
+-function createDiscoveryGlobals(tools: readonly AgentTool<any>[], options: CodemodeToolOptions): CodemodeTool[] {
++function isNamespaceName(namespace: ToolNamespace, query: string): boolean {
++	const queryId = toCodemodeIdentifier(query);
++	return [namespace.name, ...(namespace.aliases ?? [])].some(
++		(name) => name === query || toCodemodeIdentifier(name) === queryId,
++	);
++}
++
++function createDiscoveryGlobals(
++	tools: readonly AgentTool<any>[],
++	samples: ReadonlyMap<string, string>,
++	options: CodemodeToolOptions,
++	context: ExtensionToolContext | undefined,
++	signal: AbortSignal | undefined,
++	addUsage: (usage: Usage) => void,
++): CodemodeTool[] {
+ 	let catalog: DiscoveryCatalog | undefined;
+ 	const buildCatalog = (): DiscoveryCatalog => {
+ 		const guidelines = options.getToolGuidelines?.();
+@@ -709,12 +694,50 @@ function createDiscoveryGlobals(tools: readonly AgentTool<any>[], options: Codem
+ 		});
+ 		return { tools: catalogTools, namespaces: [...namespaces.values()] };
+ 	};
++	const entry = (name: string) => ({ name: toCodemodeIdentifier(name), description: samples.get(name) ?? "" });
+ 	return DISCOVERY_GLOBALS.map((name) => ({
+ 		name,
+ 		spread: true,
+-		execute: (args) => {
++		execute: async (args, { signal: callSignal }) => {
+ 			catalog ??= buildCatalog();
+-			return discover(catalog, name, args as unknown[]);
++			if (name !== "searchTools") return discover(catalog, name, args as unknown[]);
++			const [query, searchOptions] = args as [
++				unknown,
++				{ limit?: unknown; namespace?: unknown; mode?: unknown } | undefined,
++			];
++			if (typeof query !== "string") throw new Error("searchTools() expects a query string");
++			const limit = searchOptions?.limit ?? DEFAULT_TOOL_SEARCH_LIMIT;
++			if (typeof limit !== "number" || !Number.isInteger(limit) || limit <= 0) {
++				throw new Error("searchTools() limit must be a positive integer");
++			}
++			const mode = toolSearchMode(searchOptions?.mode);
++			const searchQuery =
++				mode === "lookup"
++					? (tools.find((tool) => toCodemodeIdentifier(tool.name) === query)?.name ?? query)
++					: query;
++			const namespace = searchOptions?.namespace;
++			if (namespace !== undefined && namespace !== null && typeof namespace !== "string") {
++				throw new Error("searchTools() namespace must be a string");
++			}
++			const documents = tools.flatMap((tool) => {
++				const toolNamespace = options.getToolNamespace?.(tool.name);
++				if (namespace && (!toolNamespace || !isNamespaceName(toolNamespace, namespace))) return [];
++				return [createToolSearchDocument(tool, toolNamespace)];
++			});
++			const rankingSignal =
++				callSignal && signal && callSignal !== signal
++					? AbortSignal.any([signal, callSignal])
++					: (callSignal ?? signal);
++			const ranked = await rankToolSearch(context?.modelRegistry, {
++				query: searchQuery,
++				mode,
++				documents,
++				limit,
++				signal: rankingSignal,
++				context,
++				onUsage: addUsage,
++			});
++			return ranked.matches.map((match) => entry(match.name));
+ 		},
+ 	}));
+ }
+diff --git a/packages/coding-agent/src/extensions/codemode/tool.ts b/packages/coding-agent/src/extensions/codemode/tool.ts
+index f857beb..adf5044 100644
 --- a/packages/coding-agent/src/extensions/codemode/tool.ts
 +++ b/packages/coding-agent/src/extensions/codemode/tool.ts
-@@ -35,6 +35,7 @@
+@@ -42,6 +42,7 @@ import type { CodemodeMode } from "../../core/settings-manager.ts";
  import { type TypeBoxAgentTool, wrapToolDefinition } from "../../core/tools/tool-definition-wrapper.ts";
  import { loadCodemodeExecutor } from "./execute.lazy.ts";
  import { codemodeRenderers } from "./renderer.ts";
@@ -188,16 +288,16 @@
  
  export const CODEMODE_TOOL_NAME = "codemode";
  
-@@ -53,6 +54,8 @@
+@@ -60,6 +61,8 @@ export type CodemodeModelRuntime = Pick<
  >;
  
  export interface CodemodeToolOptions {
 +	/** Lifecycle telemetry includes actual exit, which may happen after an aborted tool result. */
 +	onWorkerEvent?: (event: CodemodeWorkerEvent) => void;
- 	/** Namespace of a tool, for `searchTools()` ranking and its `namespace` filter. */
+ 	/** Namespace of a tool, for `api()` and `searchTools()`. */
  	getToolNamespace?: (toolName: string) => ToolNamespace | undefined;
- 	/** Prompt guidelines of every tool, by tool name, shown with declarations by `describeTool()` and `ALL_TOOLS`. */
-@@ -101,6 +104,8 @@
+ 	/** Prompt guidelines of every tool, by tool name, shown with declarations by `api()`, `describeTool()` and `ALL_TOOLS`. */
+@@ -112,6 +115,8 @@ export interface CodemodeNestedCall {
  
  export interface CodemodeToolDetails {
  	calls: CodemodeNestedCall[];
@@ -206,12 +306,14 @@
  	/** Temp file with the full text output, when the output was truncated. */
  	fullOutputPath?: string;
  }
+diff --git a/packages/coding-agent/src/extensions/codemode/index.ts b/packages/coding-agent/src/extensions/codemode/index.ts
+index bb84308..30df7fd 100644
 --- a/packages/coding-agent/src/extensions/codemode/index.ts
 +++ b/packages/coding-agent/src/extensions/codemode/index.ts
-@@ -10,8 +10,11 @@
+@@ -12,8 +12,11 @@ import type { ExtensionAPI, ExtensionFactory } from "../../core/extensions/types
  import { SETTINGS_DEFAULTS } from "../../core/settings-defaults.ts";
  import type { CodemodeMode } from "../../core/settings-manager.ts";
- import { createCodemodeToolDefinition } from "./tool.ts";
+ import { CODEMODE_TOOL_NAME, createCodemodeSection, createCodemodeToolDefinition } from "./tool.ts";
 +import type { CodemodeWorkerEvent } from "./worker-admission.ts";
  
  export interface CodemodeExtensionOptions {
@@ -220,7 +322,7 @@
  	/** Overrides the `codemode.mode` setting. */
  	mode?: CodemodeMode;
  	/** Overrides the `codemode.inlineBudget` setting. */
-@@ -35,6 +38,7 @@
+@@ -42,6 +45,7 @@ export function createCodemodeExtension(options: CodemodeExtensionOptions = {}):
  			...createCodemodeToolDefinition({
  				appendEntry: (customType, data) => pi.appendEntry(customType, data),
  				models: options.models ?? true,
@@ -228,6 +330,9 @@
  				getToolNamespace: (name) => pi.getAllTools().find((tool) => tool.name === name)?.namespace,
  				getToolGuidelines: () =>
  					new Map(pi.getAllTools().map((tool) => [tool.name, tool.promptGuidelines ?? []] as const)),
+diff --git a/packages/coding-agent/src/extensions/codemode/worker-admission.ts b/packages/coding-agent/src/extensions/codemode/worker-admission.ts
+new file mode 100644
+index 0000000..8291ea9
 --- /dev/null
 +++ b/packages/coding-agent/src/extensions/codemode/worker-admission.ts
 @@ -0,0 +1,292 @@
@@ -523,42 +628,11 @@
 +		}
 +	}
 +}
---- a/packages/coding-agent/docs/codemode.md
-+++ b/packages/coding-agent/docs/codemode.md
-@@ -17,6 +17,22 @@
- 
- The result starts with `Script completed` or `Script failed`, the wall time, and the output. Text and image items appear in order, each on its own line. When the output has more than one text item (from `text()` or `return`), each starts with a `==> text N/M <==` line. `console` calls follow in one `<console_output>` block with one line per call. A failed script keeps its partial output, followed by `Script error:` and the error. Tool calls are real: calls made before a failure are not undone. Calls still running when the script ends are cancelled, and unawaited promises are discarded.
- 
-+## Worker admission
-+
-+Each script gets a fresh worker thread and QuickJS VM. Sessions in the same pi process share worker admission, including in-process subagents. Workers start only when scripts need them.
-+
-+Admission reserves 320 MiB per worker, including the 256 MiB sandbox allowance and 64 MiB of estimated host overhead. Pi keeps one eighth of the process's total memory available as headroom, capped at 1 GiB. The resulting ceiling uses current available memory and counts reservations before workers start. This is an admission budget, not a limit on total process RSS or memory used by host tools.
-+
-+CPU measurements throttle new starts in 100 ms windows. The initial burst uses available parallelism. Later bursts account for smoothed system CPU utilization. At 85% utilization or above, existing workers finish before another starts. One worker can still make progress when the pool is empty and memory permits. Low-CPU scripts waiting on tools can grow beyond the logical CPU count.
-+
-+Set `PI_CODEMODE_MAX_WORKERS` to a positive safe integer to impose a lower ceiling. Invalid values fail the call. Changing the ceiling or resource pressure never terminates running scripts. Slots stay reserved until workers actually exit.
-+
-+A queued session without a worker may bypass the oldest request once. The oldest request then gets priority at the next admission opportunity. Scripts wait at most 60 seconds for admission, or their remaining `timeout_ms`, whichever is shorter. Only a resource-blocked queue needs timed rechecks; ordinary worker exits wake queued scripts directly.
-+
-+Tool-result `details.admission` records the owning session, tool-call ID, queue and admission times, start time, wait duration, and resource ceiling at admission. `releasedAt` is absent if the worker still holds its reservation when the result returns. SDK callers of `createCodemodeExtension()` can supply `onWorkerEvent` to observe queue, admission, start, actual release, cancellation, and timeout events. Events omit script source and tool arguments.
-+
-+These limits are per process. Independent pi processes do not share reservations or a machine-wide fairness queue.
-+
- ## Globals
- 
- | Global | Purpose |
-@@ -225,6 +241,6 @@
- 
- - A script's VM has 256 MB of memory. Running out throws `InternalError: out of memory`; filter or aggregate large data instead of accumulating it.
- - On Bun, stopping a script or reaching its deadline ends the call promptly, but a built-in that does not poll QuickJS's interrupt handler can keep computing in its worker until it returns.
--- At most two codemode workers may be alive across all sessions in one pi process; `PI_CODEMODE_MAX_WORKERS` changes the limit. A cancelled worker occupies its slot until it exits. At capacity, new scripts wait for a free worker in arrival order. A script that gets no worker within 60 seconds, or before its `timeout_ms`, fails without running.
-+- Sessions in the same process share resource-aware worker admission. `PI_CODEMODE_MAX_WORKERS` can impose a lower ceiling. See [Worker admission](#worker-admission).
- - A script that waits on a promise that can never settle (no tool call pending) fails immediately, since there are no timers.
- - Scripts cannot start other `codemode` scripts.
+diff --git a/packages/coding-agent/docs/environment-variables.md b/packages/coding-agent/docs/environment-variables.md
+index d3983c9..c5d3f20 100644
 --- a/packages/coding-agent/docs/environment-variables.md
 +++ b/packages/coding-agent/docs/environment-variables.md
-@@ -84,7 +84,7 @@
+@@ -84,7 +84,7 @@ These variables are read by Pi itself:
  | `PI_OFFLINE` | Disable automatic startup network requests to `pi.dev`, including both latest-version checks and model catalog refreshes |
  | `PI_SKIP_VERSION_CHECK` | Disable the `pi.dev` latest-version check on interactive start (does not stop model catalog refreshes) |
  | `PI_SELF_UPDATE_COMMAND` | Command `pi update` runs to update Pi itself, split on whitespace, with `{packageName}`, `{version}`, and `{installSpec}` placeholders. Takes precedence over the `selfUpdateCommand` setting. See [Custom update command](cli.md#custom-update-command) |
