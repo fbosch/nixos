@@ -7,24 +7,24 @@
 
 rustPlatform.buildRustPackage rec {
   pname = "dekit";
-  version = "0.10.2";
+  version = "0.11.0";
 
   src = fetchFromGitHub {
     owner = "pvolok";
     repo = "dekit";
     rev = "v${version}";
-    hash = "sha256-4EcWcYnL9Ua9pQ0K8hIRLVOcHfK3V9T9LS0LDVpH0dw=";
+    hash = "sha256-QFC0yarqanw9+8uphxOEDM0+XNtZufUUxQPkWGO3Lyw=";
   };
 
   patches = [
     ./register-idle-tasks.patch
     ./inherit-terminal-theme.patch
   ];
-  cargoHash = "sha256-0fLXXJouIOy/8fcKhneEYIuGj3EzTL+owSVEEsxGNRg=";
+  cargoHash = "sha256-DaqS4fdLL4KkbKtVk0WYR8hvaznf4BJp+R43euSqyEk=";
 
   nativeBuildInputs = [ curl ];
 
-  # v0.10.2's API-doc test expects std.tui, which upstream registers only in debug builds.
+  # v0.11.0's API-doc test expects std.tui, which upstream registers only in debug builds.
   checkType = "debug";
 
   # shortcut: This upstream integration test passes outside the build sandbox but
@@ -36,6 +36,7 @@ rustPlatform.buildRustPackage rec {
 
     test "$("$out/bin/dekit" --version)" = "dekit ${version}"
     "$out/bin/dekit" --json --help >/dev/null
+    "$out/bin/dekit" register --help >/dev/null
 
     runHook postInstallCheck
   '';

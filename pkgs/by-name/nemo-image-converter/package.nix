@@ -15,7 +15,7 @@
 
 stdenv.mkDerivation {
   pname = "nemo-image-converter";
-  version = "6.7.3-unstable";
+  version = "6.8.2";
 
   src = fetchFromGitHub {
     owner = "linuxmint";

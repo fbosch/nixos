@@ -6,7 +6,7 @@
 }:
 
 let
-  version = "5.0.3";
+  version = "5.3.0";
   sources = {
     aarch64-darwin = {
       name = "darwin-arm64";
@@ -22,7 +22,7 @@ let
     };
     x86_64-linux = {
       name = "linux-amd64";
-      hash = "sha256-jNNfr0IfncwIMerAZsg5nT5OH8vjabbpAo4l3opudnQ=";
+      hash = "sha256-5IWkYaGosFe6XD4FlcQwzUHM5hRfVwXEcMMInufn/Vg=";
     };
   };
   source =

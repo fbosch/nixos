@@ -6,14 +6,14 @@
 
 python3Packages.buildPythonApplication rec {
   pname = "caliper";
-  version = "0.20.0";
+  version = "0.26.0";
   pyproject = true;
 
   src = fetchFromGitHub {
     owner = "edonadei";
     repo = "caliper";
     tag = "v${version}";
-    hash = "sha256-pP0F5APMQrs2FC/eWO7QouhK4WojuS6NqjDBT6OTo6c=";
+    hash = "sha256-w9klsBohBwQwoLf3bQdnF7G4GxdAu7qWjRgoo2aL6jk=";
   };
 
   build-system = [ python3Packages.hatchling ];

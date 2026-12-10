@@ -1,431 +1,48 @@
-diff --git a/src/kernel/task.rs b/src/kernel/task.rs
-index 0949c9a..b39191e 100644
---- a/src/kernel/task.rs
-+++ b/src/kernel/task.rs
-@@ -337,6 +337,7 @@ pub struct TaskHandle {
-   pub path: Option<TaskPath>,
-   pub label: Option<String>,
-   pub vt: Option<SharedVt>,
-+  pub process_spec: Option<crate::process::process_spec::ProcessSpec>,
-   pub tags: Vec<String>,
- }
- 
-@@ -398,6 +399,7 @@ pub struct TaskDef {
-   /// in one space; otherwise last under its parent.
-   pub after: Option<TaskId>,
-   pub vt: Option<SharedVt>,
-+  pub process_spec: Option<crate::process::process_spec::ProcessSpec>,
-   pub tags: Vec<String>,
- }
- 
-@@ -416,6 +418,7 @@ impl Default for TaskDef {
-       label: None,
-       after: None,
-       vt: None,
-+      process_spec: None,
-       tags: Vec::new(),
-     }
-   }
-diff --git a/src/task/process_task.rs b/src/task/process_task.rs
-index 4171ce4..f240585 100644
---- a/src/task/process_task.rs
-+++ b/src/task/process_task.rs
-@@ -346,6 +346,7 @@ fn registration(
-     None => (Default::default(), None),
-   };
-   let mut config = config;
-+  let process_spec = config.spec.clone();
-   TaskRegistration::async_task(
-     task_id,
-     TaskDef {
-@@ -364,6 +365,7 @@ fn registration(
-       label: config.label.take(),
-       after: None,
-       vt: Some(vt),
-+      process_spec: Some(process_spec),
-       tags: std::mem::take(&mut config.tags),
-       pinned: config.pinned,
-       saved_pin: false,
-diff --git a/src/kernel/kernel_message.rs b/src/kernel/kernel_message.rs
-index 0e0e7a1..fd93936 100644
---- a/src/kernel/kernel_message.rs
-+++ b/src/kernel/kernel_message.rs
-@@ -79,6 +79,13 @@ pub enum KernelCommand {
-     tokio::sync::oneshot::Sender<Result<(), RegisterError>>,
-   ),
- 
-+  /// Compare the process definition and register or start in one dispatch.
-+  RegisterIdleTask(
-+    TaskRegistration,
-+    bool,
-+    tokio::sync::oneshot::Sender<Result<(), RegisterError>>,
-+  ),
-+
-   /// Registers each task as `RegisterTask` does, all in one dispatch.
-   /// They are listed in the order given, whatever order their
-   /// dependencies make the kernel register them in. Answers with one
-@@ -207,6 +214,7 @@ pub enum RegisterError {
-   IdTaken,
-   ReservedSpace(TaskSpaceId),
-   PathTaken(TaskKey),
-+  DefinitionConflict(TaskKey),
-   /// A task is above the path, or under it: the path, then the other task.
-   PathNested(TaskKey, TaskKey),
-   /// A dep selector matched no task.
-@@ -223,6 +231,13 @@ impl fmt::Display for RegisterError {
-       RegisterError::PathTaken(key) => {
-         write!(f, "a task already exists at '{}'", key)
-       }
-+      RegisterError::DefinitionConflict(key) => {
-+        write!(
-+          f,
-+          "task '{}' has a different command or working directory",
-+          key
-+        )
-+      }
-       RegisterError::PathNested(key, other) => {
-         let (above, below) = if other.path.depth() < key.path.depth() {
-           (other, key)
-@@ -441,6 +456,16 @@ impl TaskContext {
-     ack_rx
-   }
- 
-+  pub fn register_idle_task(
-+    &self,
-+    registration: TaskRegistration,
-+    start: bool,
-+  ) -> tokio::sync::oneshot::Receiver<Result<(), RegisterError>> {
-+    let (ack_tx, ack_rx) = tokio::sync::oneshot::channel();
-+    self.send(KernelCommand::RegisterIdleTask(registration, start, ack_tx));
-+    ack_rx
-+  }
-+
-   pub fn register_tasks(
-     &self,
-     registrations: Vec<TaskRegistration>,
-diff --git a/src/kernel/kernel.rs b/src/kernel/kernel.rs
-index 2c88748..d6a116d 100644
---- a/src/kernel/kernel.rs
-+++ b/src/kernel/kernel.rs
-@@ -9,6 +9,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
- use tokio_util::time::{DelayQueue, delay_queue};
- 
- use crate::kernel::kernel_message::{KernelSnapshot, TaskContext};
-+use crate::process::process_spec::ProcessSpec;
- use crate::upgrade::snapshot as snap;
- 
- use super::{
-@@ -250,6 +251,7 @@ impl Graph {
-       path: path.clone(),
-       label: def.label,
-       vt: def.vt,
-+      process_spec: def.process_spec,
-       tags: def.tags,
-     };
-     if let Some(saved) = saved {
-@@ -360,6 +362,46 @@ impl Graph {
-     Ok(())
-   }
- 
-+  /// Verify and optionally start in one dispatch, without changing an existing
-+  /// task's label, pin or child when only registering.
-+  fn register_idle_task(
-+    &mut self,
-+    registration: TaskRegistration,
-+    start: bool,
-+  ) -> Result<(), RegisterError> {
-+    let TaskRegistration {
-+      task_id,
-+      def,
-+      factory,
-+    } = registration;
-+    let path = def.path.as_ref().expect("register requires an exact path");
-+    let key = TaskKey::new(def.space.clone(), path.clone());
-+    let existing = self.matching_ids(&TaskSelector::Glob(
-+      SpaceSelector::One(def.space.clone()),
-+      path.as_str().to_string(),
-+    ));
-+    if let Some(id) = existing.into_iter().find(|id| {
-+      self
-+        .tasks
-+        .get(id)
-+        .is_some_and(|task| task.path.as_ref() == Some(path))
-+    }) {
-+      let old = self.tasks[&id].process_spec.as_ref();
-+      let new = def.process_spec.as_ref();
-+      if !old
-+        .zip(new)
-+        .is_some_and(|(old, new)| same_process(old, new))
-+      {
-+        return Err(RegisterError::DefinitionConflict(key));
-+      }
-+      if start {
-+        self.cmd_start(id);
-+      }
-+      return Ok(());
-+    }
-+    self.register_task_with_id(task_id, def, factory, None)
-+  }
-+
-   /// Registers the tasks, listed in the order given, each after the ones
-   /// among them it depends on. A place is held for every path before the
-   /// first task is registered, and dropped again if its task is refused.
-@@ -2102,6 +2144,7 @@ impl Kernel {
-       | KernelCommand::QuitWithoutSave
-       | KernelCommand::QuitWithin { .. }
-       | KernelCommand::RegisterTask(..)
-+      | KernelCommand::RegisterIdleTask(..)
-       | KernelCommand::RegisterTasks(..)
-       | KernelCommand::Start(..)
-       | KernelCommand::Stop(..)
-@@ -2198,6 +2241,17 @@ impl Kernel {
-           };
-         let _ = ack.send(registered);
-       }
-+      KernelCommand::RegisterIdleTask(registration, start, ack) => {
-+        let registered =
-+          if self.graph.can_register(msg.from, &registration.def.space)
-+            && registration.def.space.is_default()
-+          {
-+            self.graph.register_idle_task(registration, start)
-+          } else {
-+            Err(RegisterError::ReservedSpace(registration.def.space))
-+          };
-+        let _ = ack.send(registered);
-+      }
-       KernelCommand::RegisterTasks(registrations, ack) => {
-         let mut refused = Vec::with_capacity(registrations.len());
-         let mut allowed = Vec::with_capacity(registrations.len());
-@@ -2397,6 +2451,23 @@ impl Kernel {
-   }
- }
- 
-+fn same_process(old: &ProcessSpec, new: &ProcessSpec) -> bool {
-+  fn canonical_cwd(spec: &ProcessSpec) -> Option<std::path::PathBuf> {
-+    let cwd = spec.cwd.as_deref().map(std::path::Path::new);
-+    match cwd {
-+      Some(cwd) => dunce::canonicalize(cwd).ok(),
-+      None => std::env::current_dir()
-+        .ok()
-+        .and_then(|cwd| dunce::canonicalize(cwd).ok()),
-+    }
-+  }
-+  old.prog == new.prog
-+    && old.args == new.args
-+    && canonical_cwd(old)
-+      .zip(canonical_cwd(new))
-+      .is_some_and(|(a, b)| a == b)
-+}
-+
- #[cfg(test)]
- #[path = "kernel_tests.rs"]
- mod tests;
-diff --git a/src/kernel/kernel_prop.rs b/src/kernel/kernel_prop.rs
-index a2cbabf..1188ffd 100644
---- a/src/kernel/kernel_prop.rs
-+++ b/src/kernel/kernel_prop.rs
-@@ -403,6 +403,7 @@ impl Run {
-       label: None,
-       after: None,
-       vt: None,
-+      process_spec: None,
-       tags: vec![tag_name(i).to_string()],
-     };
-     let script = task.script;
-diff --git a/src/kernel/kernel_tests.rs b/src/kernel/kernel_tests.rs
-index 9657fe5..b681e8c 100644
---- a/src/kernel/kernel_tests.rs
-+++ b/src/kernel/kernel_tests.rs
-@@ -227,6 +227,159 @@ fn path_def(path: &str) -> TaskDef {
-   }
- }
- 
-+fn idle_registration(
-+  fx: &Fixture,
-+  argv: &[&str],
-+  cwd: &std::path::Path,
-+  label: &str,
-+  start: bool,
-+) -> TaskRegistration {
-+  let mut spec =
-+    ProcessSpec::from_argv(argv.iter().map(|s| s.to_string()).collect());
-+  spec.cwd(cwd.to_string_lossy().into_owned());
-+  let tx = fx.tx.clone();
-+  TaskRegistration {
-+    task_id: fx.pc.alloc_id(),
-+    def: TaskDef {
-+      process_spec: Some(spec),
-+      pinned: start,
-+      label: Some(label.to_string()),
-+      ..path_def("registered")
-+    },
-+    factory: Box::new(move |ctx| {
-+      Box::new(RecordingTask {
-+        name: "registered",
-+        tx,
-+        ctx,
-+      })
-+    }),
-+  }
-+}
-+
-+async fn idle_registration_info(fx: &Fixture) -> TaskInfo {
-+  let response = fx
-+    .pc
-+    .query(KernelQuery::ListTasks(TaskSelector::Glob(
-+      SpaceSelector::One(TaskSpaceId::default_space()),
-+      "registered".to_string(),
-+    )))
-+    .await
-+    .unwrap();
-+  let KernelQueryResponse::TaskList(mut tasks) = response else {
-+    panic!("expected task list")
-+  };
-+  assert_eq!(tasks.len(), 1);
-+  tasks.pop().unwrap()
-+}
-+
-+#[tokio::test]
-+async fn register_idle_preserves_identity_label_and_running_child() {
-+  let mut fx = Fixture::new();
-+  let cwd = std::env::current_dir().unwrap();
-+  let handle = fx.run();
-+  fx.pc
-+    .register_idle_task(
-+      idle_registration(&fx, &["tool", "a b"], &cwd, "original", false),
-+      false,
-+    )
-+    .await
-+    .unwrap()
-+    .unwrap();
-+  fx.flush().await;
-+  fx.assert_no_cmd();
-+  let first = idle_registration_info(&fx).await;
-+  assert_eq!(first.state, TaskState::Idle);
-+  assert_eq!(first.label.as_deref(), Some("original"));
-+
-+  fx.pc
-+    .register_idle_task(
-+      idle_registration(
-+        &fx,
-+        &["tool", "a b"],
-+        &cwd.join("."),
-+        "renamed request",
-+        false,
-+      ),
-+      false,
-+    )
-+    .await
-+    .unwrap()
-+    .unwrap();
-+  fx.flush().await;
-+  fx.assert_no_cmd();
-+  assert_eq!(idle_registration_info(&fx).await.id, first.id);
-+
-+  fx.pc
-+    .register_idle_task(
-+      idle_registration(&fx, &["tool", "a b"], &cwd, "ignored", true),
-+      true,
-+    )
-+    .await
-+    .unwrap()
-+    .unwrap();
-+  assert_eq!(fx.recv().await, ("registered", RecordedCmd::Start));
-+  fx.flush().await;
-+  let running = idle_registration_info(&fx).await;
-+  assert_eq!(running.id, first.id);
-+  assert_eq!(running.state, TaskState::Ready);
-+  for start in [false, true] {
-+    fx.pc
-+      .register_idle_task(
-+        idle_registration(&fx, &["tool", "a b"], &cwd, "ignored", start),
-+        start,
-+      )
-+      .await
-+      .unwrap()
-+      .unwrap();
-+    fx.flush().await;
-+    fx.assert_no_cmd();
-+    let current = idle_registration_info(&fx).await;
-+    assert_eq!(current.id, first.id);
-+    assert_eq!(current.state, TaskState::Ready);
-+    assert_eq!(current.label.as_deref(), Some("original"));
-+  }
-+  fx.quit(handle).await;
-+}
-+
-+#[tokio::test]
-+async fn register_idle_conflicts_never_start_or_replace_task() {
-+  let mut fx = Fixture::new();
-+  let cwd = std::env::current_dir().unwrap();
-+  let handle = fx.run();
-+  fx.pc
-+    .register_idle_task(
-+      idle_registration(&fx, &["tool", "one"], &cwd, "original", false),
-+      false,
-+    )
-+    .await
-+    .unwrap()
-+    .unwrap();
-+  let first = idle_registration_info(&fx).await;
-+  for start in [false, true] {
-+    for (argv, directory) in [
-+      (vec!["tool", "different"], cwd.clone()),
-+      (vec!["tool", "one"], cwd.join("src")),
-+    ] {
-+      let result = fx
-+        .pc
-+        .register_idle_task(
-+          idle_registration(&fx, &argv, &directory, "conflict", start),
-+          start,
-+        )
-+        .await
-+        .unwrap();
-+      assert!(matches!(result, Err(RegisterError::DefinitionConflict(_))));
-+      fx.flush().await;
-+      fx.assert_no_cmd();
-+      let current = idle_registration_info(&fx).await;
-+      assert_eq!(current.id, first.id);
-+      assert_eq!(current.state, TaskState::Idle);
-+      assert_eq!(current.label.as_deref(), Some("original"));
-+    }
-+  }
-+  fx.quit(handle).await;
-+}
-+
- #[tokio::test]
- async fn start_starts_and_unpin_stops() {
-   let mut fx = Fixture::new();
 diff --git a/src/command.rs b/src/command.rs
-index 648cd99..3382337 100644
+index 45e7e41..dd4389a 100644
 --- a/src/command.rs
 +++ b/src/command.rs
-@@ -52,6 +52,16 @@ pub enum Command {
+@@ -51,6 +51,15 @@ pub enum Command {
    ForceRestart {
      target: Target,
    },
-+  /// Register a process task without executing it, or verify and start it.
++  /// Register an idle process, or verify its definition before starting it.
 +  Register {
 +    target: Target,
 +    label: Option<String>,
-+    #[serde(flatten)]
-+    cmd: CmdConfig,
++    cmd: Vec<String>,
 +    cwd: String,
 +    #[serde(default)]
 +    start: bool,
 +  },
-   /// Register a process task at an exact path and start it.
-   Add {
-     target: Target,
-@@ -140,6 +150,7 @@ pub async fn execute(
-     | Command::Veto { .. }
+   /// Register a process task at an exact path and, unless `start` is
+   /// false, start it. `spec` is a task entry as dekit.yaml writes one,
+   /// with `defaults` under it but for `autorestart`, unless `defaults`
+@@ -142,6 +151,7 @@ impl Command {
+       | Command::Down
+       | Command::Quit
+       | Command::Add { .. }
++      | Command::Register { .. }
+       | Command::Update { .. }
+       | Command::Move { .. }
+       | Command::Remove { .. }
+@@ -160,6 +170,7 @@ impl Command {
+       | Command::Start { .. }
+       | Command::Restart { .. }
+       | Command::ForceRestart { .. }
++      | Command::Register { .. }
+       | Command::Add { .. } => true,
+       Command::Batch { .. }
+       | Command::Down
+@@ -242,6 +253,7 @@ pub async fn execute(
      | Command::Restart { .. }
      | Command::ForceRestart { .. }
-+    | Command::Register { .. }
      | Command::Add { .. }
++    | Command::Register { .. }
+     | Command::Update { .. }
+     | Command::Move { .. }
      | Command::Remove { .. }
-     | Command::Rename { .. }
-@@ -271,6 +282,69 @@ fn dispatch(
+@@ -443,6 +455,40 @@ fn dispatch(
          acks,
        )?
      }
@@ -439,67 +56,38 @@ index 648cd99..3382337 100644
 +      let key = target.key().map_err(invalid_target)?;
 +      if !key.space.is_default() {
 +        return Err(CommandError::InvalidTarget(
-+          "register requires a project task path".to_string(),
++          "register requires a project task path".into(),
 +        ));
 +      }
-+      let CmdConfig::Cmd { cmd } = cmd else {
-+        return Err(CommandError::InvalidCommand(
-+          "register requires a command argv".to_string(),
-+        ));
-+      };
-+      if cmd.is_empty() {
-+        return Err(CommandError::InvalidCommand(
-+          "cmd must not be empty".to_string(),
-+        ));
++      let cwd = project_dir(config).join(cwd);
++      let cwd = dunce::canonicalize(&cwd)
++        .map_err(|err| invalid_spec(anyhow::anyhow!("invalid cwd '{}': {err}", cwd.display())))?;
++      if !cwd.is_dir() {
++        return Err(invalid_spec(anyhow::anyhow!("cwd '{}' is not a directory", cwd.display())));
 +      }
-+      let cwd_path = std::path::Path::new(cwd);
-+      let cwd_path = if cwd_path.is_absolute() {
-+        cwd_path.to_path_buf()
-+      } else if let Some(runner) = &config.runner {
-+        runner.root.join(cwd_path)
-+      } else {
-+        std::env::current_dir()
-+          .map_err(|err| CommandError::InvalidCommand(err.to_string()))?
-+          .join(cwd_path)
-+      };
-+      let cwd = dunce::canonicalize(&cwd_path)
-+        .map_err(|err| {
-+          CommandError::InvalidCommand(format!(
-+            "invalid cwd '{}': {err}",
-+            cwd_path.display()
-+          ))
-+        })?
-+        .to_string_lossy()
-+        .into_owned();
-+      let task = TaskConfig {
-+        path: key.path.to_string(),
-+        label: label.clone(),
-+        cmd: Some(CmdConfig::Cmd { cmd: cmd.clone() }),
-+        cwd: Some(cwd.into()),
-+        tags: vec![DYNAMIC_TAG.to_string()],
-+        autorestart: Some(RestartMode::Never),
-+        ..TaskConfig::default()
-+      };
-+      let registration = crate::task::config_tasks::config_task_registration(
-+        config,
-+        key.space,
-+        task,
++      let mut spec = TaskSpec::with_cmd(cmd.clone());
++      spec.set("cwd", Some(cwd.to_string_lossy().into_owned().into()));
++      spec.set("label", label.clone().map(Into::into));
++      let cfg = added_task(config, &key.path, &spec).map_err(invalid_spec)?;
++      let deps = dep_keys(&cfg.deps)?;
++      let mut registration = process_task(
++        &RunCx::of(config),
 +        pc.alloc_id(),
-+        Vec::new(),
-+        *start,
-+      );
-+      pending.push(Pending::Registered(
-+        pc.register_idle_task(registration, *start),
-+      ));
++        Some(key),
++        TaskSpec::from_config(&cfg),
++      ).map_err(invalid_spec)?;
++      registration.def.deps = deps;
++      registration.def.pinned = *start;
++      pending.push(Pending::Registered(pc.register_idle_task(registration)));
 +    }
      Command::Add {
        target,
-       label,
+       spec,
 diff --git a/src/dekit/main.rs b/src/dekit/main.rs
-index 0b1e877..bb58b2d 100644
+index aae4ea5..f742a6d 100644
 --- a/src/dekit/main.rs
 +++ b/src/dekit/main.rs
-@@ -793,6 +793,16 @@ pub fn cli() -> ClapCommand {
+@@ -1035,6 +1035,16 @@ pub fn cli() -> ClapCommand {
        task_args(
          ClapCommand::new("spawn").about("Add a task at a path and start it"),
        ),
@@ -516,7 +104,7 @@ index 0b1e877..bb58b2d 100644
        task_args(ClapCommand::new("run").about(
          "Run a command as a task in the foreground; removed when it exits",
        )),
-@@ -933,6 +943,34 @@ pub async fn dekit_main() -> anyhow::Result<()> {
+@@ -1249,6 +1259,29 @@ pub async fn dekit_main() -> anyhow::Result<()> {
          println!("Spawned {}.", name);
        }
      }
@@ -525,48 +113,40 @@ index 0b1e877..bb58b2d 100644
 +      // Do not strip a foreign runner qualifier: registration belongs to -C.
 +      target.key()?;
 +      let runner = resolve_runner(&matches)?;
++      let start = sub_m.get_flag("start");
 +      let command = Command::Register {
 +        target: target.clone(),
 +        label: sub_m.get_one::<String>("label").cloned(),
-+        cmd: CmdConfig::Cmd {
-+          cmd: sub_m
-+            .get_many::<String>("cmd")
-+            .expect("required")
-+            .cloned()
-+            .collect(),
-+        },
++        cmd: sub_m.get_many::<String>("cmd").expect("required").cloned().collect(),
 +        cwd: sub_m.get_one::<String>("cwd").expect("required").clone(),
-+        start: sub_m.get_flag("start"),
++        start,
 +      };
 +      let result =
 +        rpc_request(&runner, RpcRequest::Command(command), true).await?;
 +      if json {
 +        println!("{}", serde_json::to_string(&result)?);
-+      } else if sub_m.get_flag("start") {
-+        println!("Started {}.", target);
++      } else if start {
++        println!("Started {target}.");
 +      } else {
-+        println!("Registered {}.", target);
++        println!("Registered {target}.");
 +      }
 +    }
      Some(("run", sub_m)) => {
        let target = arg_target(sub_m)?.expect("clap requires target");
        let (runner, target) = resolve_target(&matches, target)?;
 diff --git a/src/dekit/server.rs b/src/dekit/server.rs
-index 894d4eb..521ad1d 100644
+index 1aea6fe..6e36fe0 100644
 --- a/src/dekit/server.rs
 +++ b/src/dekit/server.rs
-@@ -805,7 +805,9 @@ async fn handle_rpc(
-             codes::NO_MATCH
-           }
+@@ -1113,6 +1113,7 @@ async fn handle_rpc(
+           ) => codes::INVALID_PARAMS,
            CommandError::Register(
--            RegisterError::PathTaken(_) | RegisterError::PathNested(..),
-+            RegisterError::PathTaken(_)
-+            | RegisterError::PathNested(..)
-+            | RegisterError::DefinitionConflict(_),
+             RegisterError::PathTaken(_)
++            | RegisterError::DefinitionConflict(_)
+             | RegisterError::PathNested(..)
+             | RegisterError::FolderAt(_),
            ) => codes::PATH_TAKEN,
-           CommandError::Register(RegisterError::ReservedSpace(_)) => {
-             codes::BAD_TARGET
-diff --git b/src/docs/cli/register.md b/src/docs/cli/register.md
+diff --git a/src/docs/cli/register.md b/src/docs/cli/register.md
 new file mode 100644
 index 0000000..0c57cb1
 --- /dev/null
@@ -601,3 +181,218 @@ index 0000000..0c57cb1
 +dekit register scripts/test --cwd "$PWD" --label test -- npm run test
 +dekit register scripts/test --cwd "$PWD" --start -- npm run test
 +```
+diff --git a/src/docs/rpc/requests.md b/src/docs/rpc/requests.md
+index a3646fb..820e1bc 100644
+--- a/src/docs/rpc/requests.md
++++ b/src/docs/rpc/requests.md
+@@ -16,7 +16,7 @@ the same.
+ 
+ :::commands
+ - cmd: command
+-  desc: "Params are a command verbatim (`{command: start, target: ...}`); result `{matched}` for task-directed verbs, `add`, and `up`; `{stop_within_ms}` for `down` and `quit`; `{}` for `batch`."
++  desc: "Params are a command verbatim (`{command: start, target: ...}`); result `{matched}` for task-directed verbs, `add`, `register`, and `up`; `{stop_within_ms}` for `down` and `quit`; `{}` for `batch`."
+ - cmd: ls
+   desc: "Params `{target?}`, default `**`; result `{tasks: [task-info]}`."
+ - cmd: watch
+diff --git a/src/kernel/kernel.rs b/src/kernel/kernel.rs
+index 9ec180c..70ed528 100644
+--- a/src/kernel/kernel.rs
++++ b/src/kernel/kernel.rs
+@@ -227,6 +227,34 @@ impl Graph {
+     )
+   }
+ 
++  /// Compare and optionally start in one dispatch; never replace the task.
++  fn register_idle_task(
++    &mut self,
++    registration: super::kernel_message::TaskRegistration,
++  ) -> Result<(), RegisterError> {
++    let def = registration.def;
++    let path = def.path.as_ref().ok_or(RegisterError::NoDefinition)?;
++    let key = TaskKey::new(def.space.clone(), path.clone());
++    if let Some(id) = self.ns.resolve(&key) {
++      let old = self.tasks[&id].def_spec();
++      if !old.zip(def.spec.as_ref()).is_some_and(|(old, new)| {
++        let cwd = |spec: &TaskSpec| match spec.get("cwd").and_then(serde_yaml::Value::as_str) {
++          Some(path) => dunce::canonicalize(path).ok(),
++          None => std::env::current_dir().ok().and_then(|path| dunce::canonicalize(path).ok()),
++        };
++        old.argv().zip(new.argv()).is_some_and(|(a, b)| a == b)
++          && cwd(old).zip(cwd(new)).is_some_and(|(a, b)| a == b)
++      }) {
++        return Err(RegisterError::DefinitionConflict(key));
++      }
++      if def.pinned {
++        self.cmd_start(id);
++      }
++      return Ok(());
++    }
++    self.register_task_with_id(registration.task_id, def, registration.factory, None)
++  }
++
+   /// Returns whether the task was registered. `saved` is the lifecycle a
+   /// restored task comes back in: in place before its edges are counted
+   /// and its `Added` goes out, so nothing has to be corrected afterwards.
+@@ -3175,6 +3203,7 @@ impl Kernel {
+       | KernelCommand::QuitWithoutSave
+       | KernelCommand::QuitWithin { .. }
+       | KernelCommand::RegisterTask(..)
++      | KernelCommand::RegisterIdleTask(..)
+       | KernelCommand::RegisterTasks(..)
+       | KernelCommand::Act(..)
+       | KernelCommand::Unpin(..)
+@@ -3282,6 +3311,15 @@ impl Kernel {
+           };
+         let _ = ack.send(registered);
+       }
++      KernelCommand::RegisterIdleTask(registration, ack) => {
++        let space = &registration.def.space;
++        let result = if space.is_default() && self.graph.can_register(msg.from, space) {
++          self.graph.register_idle_task(registration)
++        } else {
++          Err(RegisterError::ReservedSpace(space.clone()))
++        };
++        let _ = ack.send(result);
++      }
+       KernelCommand::RegisterTasks(registrations, ack) => {
+         let mut refused = Vec::with_capacity(registrations.len());
+         let mut allowed = Vec::with_capacity(registrations.len());
+diff --git a/src/kernel/kernel_message.rs b/src/kernel/kernel_message.rs
+index 16cae90..e3ff092 100644
+--- a/src/kernel/kernel_message.rs
++++ b/src/kernel/kernel_message.rs
+@@ -138,6 +138,12 @@ pub enum KernelCommand {
+     tokio::sync::oneshot::Sender<Result<(), RegisterError>>,
+   ),
+ 
++  /// Verify an existing definition or create it, and optionally start it.
++  RegisterIdleTask(
++    TaskRegistration,
++    tokio::sync::oneshot::Sender<Result<(), RegisterError>>,
++  ),
++
+   /// Registers each task as `RegisterTask` does, and each folder, all in
+   /// one dispatch. They are listed in the order given, whatever order
+   /// their dependencies make the kernel register them in. Answers with
+@@ -523,6 +529,7 @@ pub enum RegisterError {
+   IdTaken,
+   ReservedSpace(TaskSpaceId),
+   PathTaken(TaskKey),
++  DefinitionConflict(TaskKey),
+   /// A task is above the path, or under it: the path, then the other task.
+   PathNested(TaskKey, TaskKey),
+   /// A dep selector matched no task.
+@@ -548,6 +555,9 @@ impl fmt::Display for RegisterError {
+       RegisterError::PathTaken(key) => {
+         write!(f, "a task already exists at '{}'", key)
+       }
++      RegisterError::DefinitionConflict(key) => {
++        write!(f, "a different task definition already exists at '{}'", key)
++      }
+       RegisterError::PathNested(key, other) => {
+         let (above, below) = if other.path.depth() < key.path.depth() {
+           (other, key)
+@@ -764,6 +774,15 @@ impl TaskContext {
+     ack_rx
+   }
+ 
++  pub fn register_idle_task(
++    &self,
++    registration: TaskRegistration,
++  ) -> tokio::sync::oneshot::Receiver<Result<(), RegisterError>> {
++    let (ack_tx, ack_rx) = tokio::sync::oneshot::channel();
++    self.send(KernelCommand::RegisterIdleTask(registration, ack_tx));
++    ack_rx
++  }
++
+   pub fn register_tasks(
+     &self,
+     registrations: Vec<Registration>,
+diff --git a/src/kernel/namespace.rs b/src/kernel/namespace.rs
+index c3f6161..88d763b 100644
+--- a/src/kernel/namespace.rs
++++ b/src/kernel/namespace.rs
+@@ -47,6 +47,10 @@ impl Namespace {
+ 
+   // ---- Naming ----
+ 
++  pub fn resolve(&self, key: &TaskKey) -> Option<TaskId> {
++    self.spaces.get(&key.space)?.paths.resolve(&key.path)
++  }
++
+   pub fn insert(
+     &mut self,
+     key: &TaskKey,
+diff --git a/src/protocol/rpc.rs b/src/protocol/rpc.rs
+index fe17acf..3a5fbce 100644
+--- a/src/protocol/rpc.rs
++++ b/src/protocol/rpc.rs
+@@ -571,6 +571,13 @@ mod tests {
+       Command::ForceRestart {
+         target: Target::glob("a"),
+       },
++      Command::Register {
++        target: Target::glob("a"),
++        label: None,
++        cmd: vec!["true".into()],
++        cwd: ".".into(),
++        start: false,
++      },
+       Command::Add {
+         target: Target::glob("a"),
+         spec: Default::default(),
+@@ -622,6 +629,7 @@ mod tests {
+         | Command::Restart { .. }
+         | Command::ForceRestart { .. }
+         | Command::Add { .. }
++        | Command::Register { .. }
+         | Command::Update { .. }
+         | Command::Move { .. }
+         | Command::Remove { .. }
+diff --git a/src/tests/task_commands.rs b/src/tests/task_commands.rs
+index 098a756..64ca754 100644
+--- a/src/tests/task_commands.rs
++++ b/src/tests/task_commands.rs
+@@ -45,3 +45,42 @@ fn commands_that_cannot_run_are_reported() {
+   assert!(!log.contains("panic"), "{log}");
+   assert_eq!(log.matches("Stop command").count(), 6, "{log}");
+ }
++
++#[test]
++fn register_verifies_without_replacing_or_restarting() {
++  let runner = TestRunner::new("reg");
++  let yaml = "tasks: {}\n";
++  runner.yaml(yaml);
++  let launch = "echo $$ >> started; exec sleep 60";
++  let register = |cwd: &str, label: &str, start: bool, command: &str| {
++    let mut args = vec!["register", "scripts/test", "--cwd", cwd, "--label", label];
++    if start {
++      args.push("--start");
++    }
++    args.extend(["--", "sh", "-c", command]);
++    runner.run(&args)
++  };
++  let ok = |out: std::process::Output| {
++    assert!(out.status.success(), "register: {}", stderr(&out));
++  };
++  let started = runner.work.path.join("started");
++  ok(register(".", "original", false, launch));
++  ok(register(".", "ignored", false, launch));
++  assert!(task_line(&runner, "scripts/test").contains("idle"));
++  assert!(!started.exists());
++
++  let conflicting = register(".", "ignored", true, "true");
++  assert!(!conflicting.status.success());
++  assert!(stderr(&conflicting).contains("different task definition"));
++  assert!(!started.exists());
++
++  ok(register(".", "ignored", true, launch));
++  wait_until("registered command started", || started.exists());
++  ok(register(".", "ignored", true, launch));
++  runner.ok(&["runner", "stop"]);
++  assert_eq!(std::fs::read_to_string(&started).unwrap().lines().count(), 1);
++  assert_eq!(
++    std::fs::read_to_string(runner.work.path.join("dekit.yaml")).unwrap(),
++    yaml,
++  );
++}
