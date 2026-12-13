@@ -421,7 +421,7 @@ diff --git a/packages/coding-agent/src/modes/interactive/interactive-mode.ts b/p
  	 * @param create Factory that receives a `done` callback and returns the component and focus target
  	 */
  	private showSelector(
-@@ -4886,33 +4946,81 @@
+@@ -4886,35 +4946,82 @@
  	): void {
  		const token = {};
  		let dispose: (() => void) | undefined;
@@ -439,6 +439,8 @@ diff --git a/packages/coding-agent/src/modes/interactive/interactive-mode.ts b/p
  			if (this.activeSelectorToken !== token) return;
  			this.activeSelectorToken = undefined;
  			this.activeSelectorDispose = undefined;
+-			// The editor missed invalidations while the selector replaced it, such as a theme change.
+ 			this.editor.invalidate();
 -			this.editorContainer.clear();
 -			this.editorContainer.addChild(this.editor);
 -			this.ui.setFocus(this.editor);
