@@ -69,7 +69,7 @@
               device = "nodev";
               efiSupport = true;
               useOSProber = false;
-              configurationLimit = 42;
+              configurationLimit = 7;
               extraConfig = ''
                 # Use maximum supported resolution (1080p)
                 set gfxmode=1920x1080
