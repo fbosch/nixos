@@ -6,46 +6,13 @@
     };
 
   flake.modules.homeManager.applications =
-    { config
-    , lib
-    , pkgs
-    , ...
+    {
+      config,
+      lib,
+      pkgs,
+      ...
     }:
     let
-      faugusPrefixRequirements = [
-        {
-          selection = "GE-Proton Latest (default)";
-          runner = "Proton-GE Latest";
-          verbs = [ "vcrun2022" ];
-        }
-      ];
-      faugusPrefixRequirementsFile = pkgs.writeText "faugus-prefix-requirements.tsv" (
-        lib.concatMapStringsSep "\n"
-          (
-            requirement:
-            "${requirement.selection}\t${requirement.runner}\t${lib.concatStringsSep " " (lib.sort builtins.lessThan (lib.unique requirement.verbs))}"
-          )
-          faugusPrefixRequirements
-        + "\n"
-      );
-      faugusPrefixSetup = pkgs.writeShellApplication {
-        name = "faugus-prefix-setup";
-        runtimeInputs = [
-          pkgs.cacert
-          pkgs.coreutils
-          pkgs.gnugrep
-          pkgs.jq
-          pkgs.umu-launcher
-          pkgs.util-linux
-          pkgs.winetricks
-        ];
-        text = ''
-          export CURL_CA_BUNDLE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
-          export FAUGUS_PREFIX_REQUIREMENTS_FILE=${faugusPrefixRequirementsFile}
-          export SSL_CERT_FILE=$CURL_CA_BUNDLE
-          ${builtins.readFile ./scripts/prefix-setup.sh}
-        '';
-      };
       faugusLaunchArguments = [
         # Battle.net / World of Warcraft
         "WINE_SIMULATE_WRITECOPY=1 PROTON_ENABLE_WAYLAND=0 GAMEID=umu-worldofwarcraft ${config.home.homeDirectory}/.local/bin/wow-launch-guard mullvad-exclude"
@@ -98,29 +65,25 @@
       );
     in
     {
-      home = {
-        packages = [ faugusPrefixSetup ];
+      home.activation = {
+        refreshFaugusLaunchPresets = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+          target="${config.xdg.dataHome}/faugus-launcher/presets.json"
+          ${pkgs.coreutils}/bin/install -Dm644 ${faugusLaunchPresets} "$target"
+        '';
 
-        activation = {
-          refreshFaugusLaunchPresets = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-            target="${config.xdg.dataHome}/faugus-launcher/presets.json"
-            ${pkgs.coreutils}/bin/install -Dm644 ${faugusLaunchPresets} "$target"
-          '';
+        seedFaugusLauncherConfiguration = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+          config_file="${config.xdg.configHome}/faugus-launcher/config.json"
+          legacy_config_file="${config.xdg.configHome}/faugus-launcher/config.ini"
+          if [[ ! -e "$config_file" && ! -e "$legacy_config_file" ]]; then
+            ${pkgs.coreutils}/bin/install -Dm644 ${launcherSettings} "$config_file"
+          fi
 
-          seedFaugusLauncherConfiguration = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-            config_file="${config.xdg.configHome}/faugus-launcher/config.json"
-            legacy_config_file="${config.xdg.configHome}/faugus-launcher/config.ini"
-            if [[ ! -e "$config_file" && ! -e "$legacy_config_file" ]]; then
-              ${pkgs.coreutils}/bin/install -Dm644 ${launcherSettings} "$config_file"
-            fi
-
-            environment_file="${config.xdg.configHome}/faugus-launcher/envar.json"
-            legacy_environment_file="${config.xdg.configHome}/faugus-launcher/envar.txt"
-            if [[ ! -e "$environment_file" && ! -e "$legacy_environment_file" ]]; then
-              ${pkgs.coreutils}/bin/install -Dm644 ${globalEnvironment} "$environment_file"
-            fi
-          '';
-        };
+          environment_file="${config.xdg.configHome}/faugus-launcher/envar.json"
+          legacy_environment_file="${config.xdg.configHome}/faugus-launcher/envar.txt"
+          if [[ ! -e "$environment_file" && ! -e "$legacy_environment_file" ]]; then
+            ${pkgs.coreutils}/bin/install -Dm644 ${globalEnvironment} "$environment_file"
+          fi
+        '';
       };
 
       xdg.desktopEntries.faugus-launcher = {
