@@ -35,6 +35,7 @@ let toolSearch;
 const pi = {
   registerTool(definition) { toolSearch = definition; },
   getAllTools() { return state.tools; },
+  getPendingNamespaces() { return []; },
   getActiveTools() { return [...state.active]; },
   setActiveTools(names) { state.active = [...names]; state.changes.push([...names]); },
   appendEntry() {},

@@ -143,6 +143,7 @@ test("the SDK extension forwards worker lifecycle telemetry", { timeout: 10000 }
   } })({
     registerTool: (definition) => { tool = definition; },
     getAllTools: () => [],
+    getPendingNamespaces: () => [],
     getSettings: () => ({}),
     appendEntry() {},
     on() {},

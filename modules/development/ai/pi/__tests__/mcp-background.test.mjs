@@ -70,7 +70,7 @@ function fixture(exposure = "codemode", errors = []) {
     on: (name, handler) => handlers.set(name, handler),
     registerCommand: (name, command) => commands.set(name, command),
     registerToolRenderer() {},
-    getMcpServers: () => [], getAllTools: () => tools,
+    getMcpServers: () => [], getAllTools: () => tools, getPendingNamespaces: () => [],
     getActiveTools: () => ["codemode", "tool_search"], setActiveTools() {},
   };
   const ctx = {

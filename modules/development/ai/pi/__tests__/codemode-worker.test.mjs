@@ -21,6 +21,7 @@ export default async function () {
   createCodemodeExtension({ models: false })({
     registerTool: (definition) => { tool = definition; },
     getAllTools: () => [],
+    getPendingNamespaces: () => [],
     getSettings: () => ({}),
     appendEntry() {},
     on() {},
