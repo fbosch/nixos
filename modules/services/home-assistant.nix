@@ -32,9 +32,10 @@
             configDir = "/var/lib/hass";
 
             package = pkgs.home-assistant.override {
-              packageOverrides = _self: super: {
+              packageOverrides = self: super: {
                 pyicloud = super.pyicloud.overrideAttrs (old: {
-                  postPatch = ''
+                  nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [ self.pytest-timeout ];
+                  postPatch = (old.postPatch or "") + ''
                     substituteInPlace tests/test_cmdline.py \
                       --replace-fail '@pytest.mark.timeout(10)' '@pytest.mark.timeout(30)'
                   '';
