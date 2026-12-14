@@ -44,6 +44,7 @@
             "figma"
             "obsidian"
             "linear"
+            "slack"
             "bentobox"
             "bitwarden"
             "font-sf-pro"
