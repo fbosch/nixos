@@ -10,7 +10,7 @@
 #include <hyprland/src/desktop/view/window/WindowEffectsController.hpp>
 #include <hyprland/src/desktop/view/window/WindowPresentation.hpp>
 #include <hyprland/src/event/EventBus.hpp>
-#include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
+#include <hyprland/src/fullscreen/FullscreenController.hpp>
 #include <hyprland/src/plugins/PluginAPI.hpp>
 #include <hyprland/src/render/Framebuffer.hpp>
 #include <hyprland/src/render/OpenGL.hpp>
@@ -410,7 +410,7 @@ void main() {
             return g_advancedBlendSupported;
 
         g_capabilitiesChecked = true;
-        if (!g_pHyprOpenGL || !g_transformHook) {
+        if (!Render::GL::gl() || !g_transformHook) {
             HyprlandAPI::addNotification(g_handle, "inset-border: isolated blending unavailable; using normal blending", CHyprColor{1.F, 0.7F, 0.2F, 1.F}, 5000.F);
             return false;
         }
@@ -488,7 +488,7 @@ void main() {
         const auto colorCount = std::min(color.m_colors.size(), MAXIMUM_GRADIENT_COLORS);
         std::vector<CHyprColor> colors{color.m_colors.begin(), color.m_colors.begin() + colorCount};
         const Config::CGradientValueData boundedColor{std::move(colors), normalizedGradientAngle(color.m_angle)};
-        g_pHyprOpenGL->renderBorder(ctx, data.box, boundedColor,
+        Render::GL::gl()->renderBorder(ctx, data.box, boundedColor,
                                     {.round         = data.round,
                                      .roundingPower = data.roundingPower,
                                      .borderSize    = data.borderSize,
@@ -513,16 +513,16 @@ void main() {
         box.expand(scaledBorderSize);
         const auto rounding = data.round.expanded(scaledBorderSize).clamped(box.size());
         const auto outerRounding = data.outerRound == Math::SCornerRadii{-1.F} ? rounding : data.outerRound.clamped(box.size());
-        const auto matrix = g_pHyprRenderer->projectBoxToTarget(ctx, box);
+        const auto matrix = Render::renderer()->projectBoxToTarget(ctx, box);
 
-        const auto previousBlend = g_pHyprOpenGL->blendEnabled();
-        g_pHyprOpenGL->blend(false);
+        const auto previousBlend = Render::GL::gl()->blendEnabled();
+        Render::GL::gl()->blend(false);
         const Hyprutils::Utils::CScopeGuard restoreGlState{[previousBlend] {
             glBindVertexArray(0);
-            g_pHyprOpenGL->blend(previousBlend);
+            Render::GL::gl()->blend(previousBlend);
         }};
 
-        const auto shader = g_pHyprOpenGL->useShader(g_advancedBlendShader);
+        const auto shader = Render::GL::gl()->useShader(g_advancedBlendShader);
         shader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_TRUE, matrix.getMatrix());
         shader->setUniformFloat2(SHADER_TOP_LEFT, static_cast<float>(box.x), static_cast<float>(box.y));
         shader->setUniformFloat2(SHADER_FULL_SIZE, static_cast<float>(box.width), static_cast<float>(box.height));
@@ -549,7 +549,7 @@ void main() {
         if (g_framebufferFetchMode == eFramebufferFetchMode::NON_COHERENT)
             g_framebufferFetchBarrier();
         else if (g_framebufferFetchMode == eFramebufferFetchMode::TEXTURE_BARRIER) {
-            g_pHyprOpenGL->setActiveTexture(GL_TEXTURE0);
+            Render::GL::gl()->setActiveTexture(GL_TEXTURE0);
             framebufferTexture->bind();
             shader->setUniformInt(SHADER_TEX, 0);
             // NV_texture_barrier permits one same-texel fetch and write per fragment after this barrier.
@@ -558,7 +558,7 @@ void main() {
 
         glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
         borderRegion.forEachRect([&ctx](const auto& rect) {
-            g_pHyprOpenGL->scissor(ctx, &rect, ctx.m_data.transformDamage);
+            Render::GL::gl()->scissor(ctx, &rect, ctx.m_data.transformDamage);
             glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
         });
     }
@@ -598,7 +598,7 @@ void main() {
             return false;
 
         // Isolate the window group so transparent client pixels never expose the desktop to the blend shader.
-        const auto window = g_pHyprRenderer ? g_pHyprRenderer->context().m_data.currentWindow.lock() : nullptr;
+        const auto window = Render::renderer() ? Render::renderer()->context().m_data.currentWindow.lock() : nullptr;
         return window && &window->effects() == controller && borderVisible(window);
     }
 
@@ -753,7 +753,7 @@ void main() {
             CBox windowBox = {m_lastWindowPos.x, m_lastWindowPos.y, m_lastWindowSize.x, m_lastWindowSize.y};
             windowBox.translate(workspaceOffset + window->presentation().floatingOffset());
 
-            g_pHyprRenderer->damageBox(windowBox);
+            Render::renderer()->damageBox(windowBox);
         }
 
         eDecorationLayer getDecorationLayer() override {
@@ -849,13 +849,13 @@ extern "C" __attribute__((visibility("default"))) PLUGIN_DESCRIPTION_INFO PLUGIN
 
 extern "C" __attribute__((visibility("default"))) void PLUGIN_EXIT() {
     g_windowOpenListener.reset();
-    if (g_pHyprRenderer)
-        IHyprRenderer::currentPass(g_pHyprRenderer->context()).clear();
+    if (Render::renderer())
+        IHyprRenderer::currentPass(Render::renderer()->context()).clear();
     if (g_transformHook)
         HyprlandAPI::removeFunctionHook(g_handle, g_transformHook);
     g_transformHook = nullptr;
-    if (g_advancedBlendShader && g_pHyprOpenGL)
-        g_pHyprOpenGL->makeEGLCurrent();
+    if (g_advancedBlendShader && Render::GL::gl())
+        Render::GL::gl()->makeEGLCurrent();
     g_advancedBlendShader.reset();
     g_handle = nullptr;
 }

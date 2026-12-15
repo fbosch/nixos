@@ -14,8 +14,8 @@
 #include <hyprland/src/desktop/view/window/WindowMetadata.hpp>
 #include <hyprland/src/event/EventBus.hpp>
 #include <hyprland/src/layout/LayoutManager.hpp>
-#include <hyprland/src/managers/eventLoop/EventLoopManager.hpp>
-#include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
+#include <hyprland/src/eventLoop/EventLoopManager.hpp>
+#include <hyprland/src/fullscreen/FullscreenController.hpp>
 #include <hyprland/src/output/Monitor.hpp>
 #include <hyprland/src/plugins/PluginAPI.hpp>
 #include <hyprland/src/state/MonitorState.hpp>
@@ -310,8 +310,8 @@ namespace {
     }
 
     bool activeDrag() {
-        if (!g_layoutManager || !g_layoutManager->dragController()) return false;
-        const auto& controller = g_layoutManager->dragController();
+        if (!Layout::mgr() || !Layout::mgr()->dragController()) return false;
+        const auto& controller = Layout::mgr()->dragController();
         const auto mode = controller->mode();
         if (mode != MBIND_MOVE && mode != MBIND_RESIZE && mode != MBIND_RESIZE_FORCE_RATIO && mode != MBIND_RESIZE_BLOCK_RATIO) return false;
         static auto PDRAGTHRESHOLD = CConfigValue<Config::INTEGER>("binds:drag_threshold");
@@ -329,8 +329,8 @@ namespace {
     }
     void syncDrag() {
         g_syncSequence = 0;
-        if (g_suppressedDrag.lock() && g_layoutManager && g_layoutManager->dragController() &&
-            !g_layoutManager->dragController()->target()) g_suppressedDrag.reset();
+        if (g_suppressedDrag.lock() && Layout::mgr() && Layout::mgr()->dragController() &&
+            !Layout::mgr()->dragController()->target()) g_suppressedDrag.reset();
         if (activeDrag()) return;
         if (g_dragMotion && g_dragQualified && g_dragReleaseMonitor.lock())
             if (const auto window = g_drag.lock(); window && window->m_monitor.lock() == g_dragReleaseMonitor.lock()) capture(window);
@@ -343,9 +343,9 @@ namespace {
         if (beforeRelease && activeDrag())
             if (const auto window = g_drag.lock()) g_dragReleaseMonitor = window->m_monitor;
         if (!g_drag.lock() && !g_suppressedDrag.lock() &&
-            (!g_layoutManager || !g_layoutManager->dragController() || !g_layoutManager->dragController()->target())) return;
-        if (!g_syncSequence && g_pEventLoopManager)
-            g_syncSequence = g_pEventLoopManager->doLater([] { syncDrag(); });
+            (!Layout::mgr() || !Layout::mgr()->dragController() || !Layout::mgr()->dragController()->target())) return;
+        if (!g_syncSequence && EventLoop::mgr())
+            g_syncSequence = EventLoop::mgr()->doLater([] { syncDrag(); });
     }
     int fail(lua_State* state, const std::string& message) {
         lua_pushnil(state);
@@ -459,13 +459,13 @@ namespace {
             return fail(state, "state file must be inside XDG_STATE_HOME (or HOME/.local/state)");
         std::string error;
         // Cancel old-generation capture callbacks before draining their immutable writer snapshots.
-        if (g_syncSequence && g_pEventLoopManager) g_pEventLoopManager->removeDoLater(g_syncSequence);
-        if (g_explicitSequence && g_pEventLoopManager) g_pEventLoopManager->removeDoLater(g_explicitSequence);
+        if (g_syncSequence && EventLoop::mgr()) EventLoop::mgr()->removeDoLater(g_syncSequence);
+        if (g_explicitSequence && EventLoop::mgr()) EventLoop::mgr()->removeDoLater(g_explicitSequence);
         g_syncSequence = g_explicitSequence = 0;
         g_explicitWindows.clear();
         g_suppressedDrag.reset();
-        if (g_layoutManager && g_layoutManager->dragController()) {
-            if (const auto target = g_layoutManager->dragController()->target()) g_suppressedDrag = target->window();
+        if (Layout::mgr() && Layout::mgr()->dragController()) {
+            if (const auto target = Layout::mgr()->dragController()->target()) g_suppressedDrag = target->window();
         }
         g_drag.reset();
         g_dragReleaseMonitor.reset();
@@ -486,13 +486,13 @@ namespace {
     }
     int captureFocused(lua_State* state) {
         const auto window = Desktop::focusState()->window();
-        if (!eligible(window) || !g_pEventLoopManager) { lua_pushboolean(state, false); return 1; }
+        if (!eligible(window) || !EventLoop::mgr()) { lua_pushboolean(state, false); return 1; }
         const auto policy = matching(window);
         if (!policy || !policy->genericGeometry) { lua_pushboolean(state, false); return 1; }
         if (std::ranges::none_of(g_explicitWindows, [&window](const auto& queued) { return queued.window.lock() == window; }))
             g_explicitWindows.push_back({window, window->m_monitor});
         if (!g_explicitSequence)
-            g_explicitSequence = g_pEventLoopManager->doLater([] {
+            g_explicitSequence = EventLoop::mgr()->doLater([] {
                 g_explicitSequence = 0;
                 auto queued = std::move(g_explicitWindows);
                 g_explicitWindows.clear();
@@ -503,8 +503,8 @@ namespace {
         return 1;
     }
     void cleanup() {
-        if (g_syncSequence && g_pEventLoopManager) g_pEventLoopManager->removeDoLater(g_syncSequence);
-        if (g_explicitSequence && g_pEventLoopManager) g_pEventLoopManager->removeDoLater(g_explicitSequence);
+        if (g_syncSequence && EventLoop::mgr()) EventLoop::mgr()->removeDoLater(g_syncSequence);
+        if (g_explicitSequence && EventLoop::mgr()) EventLoop::mgr()->removeDoLater(g_explicitSequence);
         g_syncSequence = g_explicitSequence = 0;
         g_openListener.reset(); g_closeListener.reset(); g_moveListener.reset(); g_buttonListener.reset(); g_keyListener.reset();
         if (g_recheckHook) { g_recheckHook->unhook(); g_recheckHook = nullptr; g_recheckRules = nullptr; }
@@ -578,8 +578,8 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
         if (g_dirty) queueSave();
     });
     g_moveListener = Event::bus()->m_events.input.mouse.move.listen([](const auto&, auto&) {
-        if (g_layoutManager && g_layoutManager->dragController()) {
-            const auto target = g_layoutManager->dragController()->target();
+        if (Layout::mgr() && Layout::mgr()->dragController()) {
+            const auto target = Layout::mgr()->dragController()->target();
             if (target && target->window() && target->window() != g_suppressedDrag.lock()) {
                 if (g_drag.lock() != target->window()) {
                     g_drag = target->window();

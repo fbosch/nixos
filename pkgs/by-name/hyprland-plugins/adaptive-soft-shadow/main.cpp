@@ -323,7 +323,7 @@ void main() {
             return g_advancedBlendSupported;
 
         g_capabilitiesChecked = true;
-        if (!g_pHyprOpenGL || !hasExtension("GL_KHR_blend_equation_advanced") || !hasExtension("GL_KHR_blend_equation_advanced_coherent") ||
+        if (!Render::GL::gl() || !hasExtension("GL_KHR_blend_equation_advanced") || !hasExtension("GL_KHR_blend_equation_advanced_coherent") ||
             glIsEnabled(GL_BLEND_ADVANCED_COHERENT_KHR) != GL_TRUE) {
             HyprlandAPI::addNotification(g_handle, "adaptive-soft-shadow: advanced blending unavailable; using neutral shadows", CHyprColor{1.F, 0.7F, 0.2F, 1.F}, 5000.F);
             return false;
@@ -424,7 +424,7 @@ void main() {
 
             m_lastWindowPos          = window->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
             m_lastWindowSize         = window->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
-            m_lastWindowBoxWithDecos = g_pDecorationPositioner->getBoxWithIncludedDecos(window);
+            m_lastWindowBoxWithDecos = Render::decorationPositioner()->getBoxWithIncludedDecos(window);
 
             const auto range  = shadowRange();
             const auto offset = shadowOffset();
@@ -436,11 +436,11 @@ void main() {
 
         void damageLastShadow() {
             if (!m_lastShadowRegion.empty())
-                g_pHyprRenderer->damageRegion(m_lastShadowRegion);
+                Render::renderer()->damageRegion(m_lastShadowRegion);
         }
 
         void damageEntire() override {
-            if (!g_pHyprRenderer)
+            if (!Render::renderer())
                 return;
 
             damageLastShadow();
@@ -463,11 +463,11 @@ void main() {
 
             CRegion shadowRegion(shadowBox);
             for (const auto& monitor : State::monitorState()->monitors()) {
-                if (!g_pHyprRenderer->shouldRenderWindow(window, monitor))
+                if (!Render::renderer()->shouldRenderWindow(window, monitor))
                     shadowRegion.subtract(CRegion({monitor->m_position, monitor->m_size}));
             }
             m_lastShadowRegion = shadowRegion;
-            g_pHyprRenderer->damageRegion(shadowRegion);
+            Render::renderer()->damageRegion(shadowRegion);
         }
 
         eDecorationLayer getDecorationLayer() override {
@@ -509,7 +509,7 @@ void main() {
             const auto previousWindow = ctx.m_data.currentWindow;
             const Hyprutils::Utils::CScopeGuard restoreWindow{[&ctx, previousWindow] { ctx.m_data.currentWindow = previousWindow; }};
             ctx.m_data.currentWindow = m_window;
-            g_pHyprRenderer->disableScissor();
+            Render::renderer()->disableScissor();
 
             if (canUseAdvancedBlend(ctx))
                 renderAdvancedBlend(ctx, data, window, shadowStrength, alpha, presentation);
@@ -517,7 +517,7 @@ void main() {
                 renderFallback(ctx, data, shadowStrength, alpha, presentation);
 
             if (m_extents != m_reportedExtents)
-                g_pDecorationPositioner->repositionDeco(this);
+                Render::decorationPositioner()->repositionDeco(this);
         }
 
       private:
@@ -641,7 +641,7 @@ void main() {
             const auto colorCount = std::min(color.m_colors.size(), MAXIMUM_GRADIENT_COLORS);
             std::vector<CHyprColor> colors{color.m_colors.begin(), color.m_colors.begin() + colorCount};
             const Config::CGradientValueData boundedColor{std::move(colors), normalizedGradientAngle(color.m_angle)};
-            g_pHyprRenderer->drawShadow(ctx, data.fullBox, data.rounding, data.roundingPower, data.range, boundedColor, shadowStrength * alpha, presentation);
+            Render::renderer()->drawShadow(ctx, data.fullBox, data.rounding, data.roundingPower, data.range, boundedColor, shadowStrength * alpha, presentation);
         }
 
         void renderAdvancedBlend(Render::CRenderContext& ctx, const SAdaptiveShadowRenderData& data, PHLWINDOW window, float shadowStrength, float alpha, const Render::SWindowRenderPresentation& presentation) {
@@ -649,9 +649,9 @@ void main() {
             auto& renderData = ctx.m_data;
             renderData.renderModif.applyToBox(box);
 
-            const auto matrix = g_pHyprRenderer->projectBoxToTarget(ctx, box);
-            g_pHyprOpenGL->blend(true);
-            const auto shader = g_pHyprOpenGL->useShader(g_advancedBlendShader);
+            const auto matrix = Render::renderer()->projectBoxToTarget(ctx, box);
+            Render::GL::gl()->blend(true);
+            const auto shader = Render::GL::gl()->useShader(g_advancedBlendShader);
             shader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_TRUE, matrix.getMatrix());
             const Vector2D shadowTopLeft{data.range, data.range};
             const Vector2D shadowBottomRight{box.width - data.range, box.height - data.range};
@@ -710,7 +710,7 @@ void main() {
             const auto equation = blendEquation();
             glBlendEquation(isSolidBlack(color) && sourceOverEquivalentForSolidBlack(equation) ? GL_FUNC_ADD : equation);
             drawRegion.forEachRect([&ctx](const auto& rect) {
-                g_pHyprOpenGL->scissor(ctx, &rect, ctx.m_data.transformDamage);
+                Render::GL::gl()->scissor(ctx, &rect, ctx.m_data.transformDamage);
                 glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
             });
         }
@@ -807,10 +807,10 @@ extern "C" __attribute__((visibility("default"))) PLUGIN_DESCRIPTION_INFO PLUGIN
 extern "C" __attribute__((visibility("default"))) void PLUGIN_EXIT() {
     g_windowOpenListener.reset();
     // Transformed windows can retain plugin elements in nested passes that removeAllOfType cannot reach.
-    if (g_pHyprRenderer)
-        IHyprRenderer::currentPass(g_pHyprRenderer->context()).clear();
-    if (g_advancedBlendShader && g_pHyprOpenGL)
-        g_pHyprOpenGL->makeEGLCurrent();
+    if (Render::renderer())
+        IHyprRenderer::currentPass(Render::renderer()->context()).clear();
+    if (g_advancedBlendShader && Render::GL::gl())
+        Render::GL::gl()->makeEGLCurrent();
     g_advancedBlendShader.reset();
     g_handle = nullptr;
 }

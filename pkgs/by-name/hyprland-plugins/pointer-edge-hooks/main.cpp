@@ -1,6 +1,6 @@
 #include <hyprland/src/event/EventBus.hpp>
 #include <hyprland/src/ipc/s2/S2.hpp>
-#include <hyprland/src/managers/input/InputManager.hpp>
+#include <hyprland/src/input/InputManager.hpp>
 #include <hyprland/src/output/Monitor.hpp>
 #include <hyprland/src/plugins/PluginAPI.hpp>
 #include <hyprland/src/state/MonitorState.hpp>
@@ -88,10 +88,10 @@ namespace {
     }
 
     bool emitZone(bool force) {
-        if (!g_state.active || !g_pInputManager || !State::monitorState())
+        if (!g_state.active || !Input::mgr() || !State::monitorState())
             return false;
 
-        const auto pointer = g_pInputManager->getMouseCoordsInternal();
+        const auto pointer = Input::mgr()->getMouseCoordsInternal();
         PHLMONITOR monitor;
         for (const auto& candidate : State::monitorState()->monitors()) {
             const auto right  = candidate->m_position.x + candidate->m_size.x;

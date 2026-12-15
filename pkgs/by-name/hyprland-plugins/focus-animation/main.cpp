@@ -118,13 +118,13 @@ namespace {
         if (!geometry.hasInactiveVariable())
             return;
 
-        if (g_pHyprRenderer)
-            g_pHyprRenderer->damageWindow(window, true);
+        if (Render::renderer())
+            Render::renderer()->damageWindow(window, true);
 
         geometry.restoreInactive();
 
-        if (g_pHyprRenderer)
-            g_pHyprRenderer->damageWindow(window, true);
+        if (Render::renderer())
+            Render::renderer()->damageWindow(window, true);
     }
 
     void finishAnimation(WP<Hyprutils::Animation::CBaseAnimatedVariable>) {

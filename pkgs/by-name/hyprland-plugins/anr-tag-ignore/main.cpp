@@ -4,17 +4,17 @@
 #include <hyprland/src/desktop/view/window/Window.hpp>
 #include <hyprland/src/desktop/view/window/WindowBackend.hpp>
 #include <hyprland/src/desktop/view/window/WindowPresentation.hpp>
+#include <hyprland/src/eventLoop/EventLoopTimer.hpp>
 #include <hyprland/src/helpers/AsyncDialogBox.hpp>
+#include <hyprland/src/helpers/memory/ManagerRegistry.hpp>
 #include <hyprland/src/helpers/memory/Memory.hpp>
 #include <hyprland/src/helpers/signal/Signal.hpp>
-#include <hyprland/src/managers/eventLoop/EventLoopTimer.hpp>
 #include <hyprland/src/plugins/PluginAPI.hpp>
 #include <hyprutils/os/FileDescriptor.hpp>
 #include <hyprutils/os/Process.hpp>
 
 #include <algorithm>
 #include <chrono>
-#include <ranges>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -23,12 +23,13 @@
 // Hyprland has no public ANR interception API. The required private function
 // is located and validated by a runtime symbol/signature probe below.
 #define private public
-#include <hyprland/src/managers/ANRManager.hpp>
+#include <hyprland/src/anr/ANRManager.hpp>
 #undef private
 
 namespace {
 
-    constexpr auto ON_TICK_SIGNATURE        = "CANRManager::onTick()";
+    using ANR::CANRManager;
+    constexpr auto ON_TICK_SIGNATURE        = "ANR::CANRManager::onTick()";
 
     HANDLE                           g_handle = nullptr;
     SP<Config::Values::CStringValue> g_ignoredTags;
@@ -197,7 +198,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     if (!HyprlandAPI::addConfigValueV2(handle, g_ignoredTags))
         throw std::runtime_error("anr-tag-ignore: failed to register configuration");
     if (!installOnTickHook())
-        throw std::runtime_error("anr-tag-ignore: failed to hook CANRManager::onTick()");
+        throw std::runtime_error("anr-tag-ignore: failed to hook ANR::CANRManager::onTick()");
 
     HyprlandAPI::reloadConfig();
     cleanup.release();

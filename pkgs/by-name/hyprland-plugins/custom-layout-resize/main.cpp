@@ -5,8 +5,8 @@
 #include <hyprland/src/layout/algorithm/Algorithm.hpp>
 #include <hyprland/src/layout/space/Space.hpp>
 #include <hyprland/src/layout/supplementary/WorkspaceAlgoMatcher.hpp>
-#include <hyprland/src/managers/input/InputManager.hpp>
-#include <hyprland/src/managers/eventLoop/EventLoopManager.hpp>
+#include <hyprland/src/input/InputManager.hpp>
+#include <hyprland/src/eventLoop/EventLoopManager.hpp>
 #include <hyprland/src/output/Monitor.hpp>
 #include <hyprland/src/plugins/PluginAPI.hpp>
 
@@ -66,7 +66,7 @@ namespace {
     CHyprSignalListener g_mouseMoveListener;
     CHyprSignalListener g_preReloadListener;
     CHyprSignalListener g_renderPreListener;
-    SP<CEventLoopTimer> g_deliveryDeadline;
+    SP<EventLoop::CEventLoopTimer> g_deliveryDeadline;
     SResizeSession      g_session;
     uint64_t            g_sessionGeneration = 0;
 
@@ -233,10 +233,10 @@ namespace {
     bool emitPosition(bool force, bool* consumed = nullptr) {
         if (consumed)
             *consumed = false;
-        if (!g_session.active || !g_pInputManager)
+        if (!g_session.active || !Input::mgr())
             return false;
 
-        const auto         cursor = g_pInputManager->getMouseCoordsInternal();
+        const auto         cursor = Input::mgr()->getMouseCoordsInternal();
         PHLWINDOW          target;
         SP<Layout::CSpace> space;
         if (!validSessionRoute(target, space)) {
@@ -358,10 +358,10 @@ namespace {
         };
 
         stopResize(false);
-        if (!g_pInputManager || !Desktop::viewState())
+        if (!Input::mgr() || !Desktop::viewState())
             return returnStartStatus(state, false, false);
 
-        const auto cursor = g_pInputManager->getMouseCoordsInternal();
+        const auto cursor = Input::mgr()->getMouseCoordsInternal();
         const auto target = targetWindow(cursor);
         if (!eligibleTarget(target, config))
             return returnStartStatus(state, false, true);
@@ -403,11 +403,11 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
         !HyprlandAPI::addLuaFunction(handle, "custom_layout_resize", "supports_direct_updates", supportsDirectUpdates))
         throw std::runtime_error("custom-layout-resize: failed to register Lua functions");
 
-    if (!g_pEventLoopManager)
+    if (!EventLoop::mgr())
         throw std::runtime_error("custom-layout-resize: event loop unavailable");
     // Frame callbacks can stop on undamaged outputs; this one-shot deadline keeps pending delivery bounded.
-    g_deliveryDeadline = makeShared<CEventLoopTimer>(std::nullopt, [](SP<CEventLoopTimer>, void*) { deliverPendingPosition(); }, nullptr);
-    g_pEventLoopManager->addTimer(g_deliveryDeadline);
+    g_deliveryDeadline = makeShared<EventLoop::CEventLoopTimer>(std::nullopt, [](SP<EventLoop::CEventLoopTimer>, void*) { deliverPendingPosition(); }, nullptr);
+    EventLoop::mgr()->addTimer(g_deliveryDeadline);
     g_mouseMoveListener = Event::bus()->m_events.input.mouse.move.listen([](const auto&, auto&) { queuePointerPosition(); });
     g_renderPreListener = Event::bus()->m_events.render.pre.listen([](PHLMONITOR monitor) { deliverOnFrame(monitor); });
     g_preReloadListener = Event::bus()->m_events.config.preReload.listen([] { stopResize(false); });
@@ -427,9 +427,9 @@ APICALL EXPORT void PLUGIN_EXIT() {
     g_renderPreListener.reset();
     if (g_deliveryDeadline) {
         // The event loop may retain a timer snapshot across unload; clear its plugin-owned callback first.
-        *g_deliveryDeadline = CEventLoopTimer(std::nullopt, {}, nullptr);
+        *g_deliveryDeadline = EventLoop::CEventLoopTimer(std::nullopt, {}, nullptr);
         g_deliveryDeadline->cancel();
-        g_pEventLoopManager->removeTimer(g_deliveryDeadline);
+        EventLoop::mgr()->removeTimer(g_deliveryDeadline);
         g_deliveryDeadline.reset();
     }
 
