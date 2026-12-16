@@ -7,13 +7,13 @@
 
 let
   pname = "lightpanda";
-  version = "1.0.7";
+  version = "1.0.9";
 
   inherit (stdenvNoCC.hostPlatform) system;
   sources = {
     x86_64-linux = {
       url = "https://github.com/lightpanda-io/browser/releases/download/${version}/lightpanda-x86_64-linux";
-      hash = "sha256-lVSRhjsO7IySogk2lyBdMxqJRBdJZbo/dyxnSS46TRY=";
+      hash = "sha256-U5QXsIcwcFbzKRsHkr/E5QvsPLQIQVsfvJr4rWbViwY=";
     };
     aarch64-linux = {
       url = "https://github.com/lightpanda-io/browser/releases/download/${version}/lightpanda-aarch64-linux";

@@ -7,24 +7,24 @@
 
 rustPlatform.buildRustPackage rec {
   pname = "dekit";
-  version = "0.11.0";
+  version = "0.12.0";
 
   src = fetchFromGitHub {
     owner = "pvolok";
     repo = "dekit";
     rev = "v${version}";
-    hash = "sha256-QFC0yarqanw9+8uphxOEDM0+XNtZufUUxQPkWGO3Lyw=";
+    hash = "sha256-YG4mDBXMeOd3m3DiHKSF1nPQBqAnge9YRM1WHwMbIAc=";
   };
 
   patches = [
     ./register-idle-tasks.patch
     ./inherit-terminal-theme.patch
   ];
-  cargoHash = "sha256-DaqS4fdLL4KkbKtVk0WYR8hvaznf4BJp+R43euSqyEk=";
+  cargoHash = "sha256-jR3E0eDC7IgD5yMdN0gpozafTGBqpIGxdkrpMcCTr3s=";
 
   nativeBuildInputs = [ curl ];
 
-  # v0.11.0's API-doc test expects std.tui, which upstream registers only in debug builds.
+  # v0.12.0's API-doc test expects std.tui, which upstream registers only in debug builds.
   checkType = "debug";
 
   # shortcut: This upstream integration test passes outside the build sandbox but

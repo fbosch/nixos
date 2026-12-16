@@ -1,38 +1,33 @@
 { lib
 , fetchFromGitHub
-, python3Packages
+, python3
+, rustPlatform
 ,
 }:
 
-python3Packages.buildPythonApplication rec {
+rustPlatform.buildRustPackage rec {
   pname = "caliper";
-  version = "0.26.0";
-  pyproject = true;
+  version = "0.27.5";
 
   src = fetchFromGitHub {
     owner = "edonadei";
     repo = "caliper";
     tag = "v${version}";
-    hash = "sha256-w9klsBohBwQwoLf3bQdnF7G4GxdAu7qWjRgoo2aL6jk=";
+    hash = "sha256-Y+K8qoh9eXQ244qGTXOeoP+tsZKLenofMSgZGZiZEY4=";
   };
 
-  build-system = [ python3Packages.hatchling ];
+  cargoHash = "sha256-EymRexnZrRSQH8VHSs76qLDwrzcsDkUBxdcqf4zIjrA=";
+  cargoBuildFlags = [ "-p" "caliper-cli" ];
 
-  dependencies = [
-    python3Packages.click
-    python3Packages.psutil
-    python3Packages.pydantic
-    python3Packages.pyyaml
-    python3Packages.rich
-    python3Packages.tomli-w
-    python3Packages.typer
-  ];
-
-  pythonImportsCheck = [ "caliper" ];
+  # shortcut: Integration fixtures generate scripts with host shebangs.
+  # Run integration tests here once those fixtures support the Nix sandbox.
+  cargoTestFlags = [ "--workspace" "--lib" ];
+  nativeCheckInputs = [ python3 ];
 
   doInstallCheck = true;
   installCheckPhase = ''
     runHook preInstallCheck
+    test "$("$out/bin/caliper" --version)" = "caliper ${version}"
     $out/bin/caliper --help >/dev/null
     runHook postInstallCheck
   '';

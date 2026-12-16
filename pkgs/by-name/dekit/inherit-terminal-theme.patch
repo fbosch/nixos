@@ -1,8 +1,7 @@
 diff --git a/src/console/app.rs b/src/console/app.rs
-index 2a8431c..fe5fc61 100644
 --- a/src/console/app.rs
 +++ b/src/console/app.rs
-@@ -654,10 +654,12 @@ impl App {
+@@ -702,10 +702,12 @@
          self.state.hide_keymap_window = !self.state.hide_keymap_window;
        }
        Action::ToggleTheme => {
@@ -17,7 +16,7 @@ index 2a8431c..fe5fc61 100644
          };
        }
  
-@@ -988,6 +990,7 @@ async fn sleep_until(at: Option<Instant>) {
+@@ -1140,6 +1142,7 @@
  
  /// Dims everything but `keep`.
  fn shade(grid: &mut Grid, theme: &BlockTheme, keep: Option<Rect>) {
@@ -26,10 +25,9 @@ index 2a8431c..fe5fc61 100644
    let dim = |style: Style| Style {
      fg: style.fg.blend(theme.shade, theme.shade_amount),
 diff --git a/src/console/app_runners.rs b/src/console/app_runners.rs
-index b8dc1ff..ffa1118 100644
 --- a/src/console/app_runners.rs
 +++ b/src/console/app_runners.rs
-@@ -1161,7 +1161,8 @@ mod tests {
+@@ -1333,7 +1333,8 @@
              text.split(['│', '─', ' ']).any(|word| word == *name)
            })?;
            let cell = frame.cell(row, 2)?;
@@ -39,7 +37,7 @@ index b8dc1ff..ffa1118 100644
            Some(format!("{name}{}", if selected { "*" } else { "" }))
          })
          .collect::<Vec<_>>()
-@@ -1419,7 +1420,12 @@ mod tests {
+@@ -1587,7 +1588,12 @@
              text.split(['│', ' ', '/', '…']).any(|word| word == *name)
            })?;
            let cell = frame.cell(row, 2)?;
@@ -54,10 +52,9 @@ index b8dc1ff..ffa1118 100644
          })
          .collect::<Vec<_>>()
 diff --git a/src/console/theme.rs b/src/console/theme.rs
-index a10552c..a83ee88 100644
 --- a/src/console/theme.rs
 +++ b/src/console/theme.rs
-@@ -1,85 +1,105 @@
+@@ -1,87 +1,108 @@
  use crate::config::tui::ThemeMode;
  use crate::protocol::caps::Background;
  use crate::term::{
@@ -157,6 +154,9 @@ index a10552c..a83ee88 100644
    /// FAILED, DOWN (code or signal), NOT READY, BLOCKED.
 -  pub failed: Rgb,
 +  pub failed: Color,
+   /// A task (or collapsed group) that signalled while unseen.
+-  pub attention: Rgb,
++  pub attention: Color,
  }
  
  impl Theme {
@@ -196,11 +196,12 @@ index a10552c..a83ee88 100644
 +      tasks: TaskListTheme {
 +        mark: Color::Idx(8), up: Color::Idx(2), pending: Color::Idx(3),
 +        down: Color::Idx(8), done: Color::Idx(4), failed: Color::Idx(1),
++        attention: Color::Idx(3),
 +      },
      }
    }
  
-@@ -88,7 +108,7 @@ impl Theme {
+@@ -90,7 +111,7 @@
      let text = Rgb(0xd1, 0xd7, 0xe0);
      Theme {
        dark: true,
@@ -209,7 +210,7 @@ index a10552c..a83ee88 100644
          fg: text,
          bg,
          ansi: [
-@@ -109,37 +129,37 @@ impl Theme {
+@@ -111,38 +132,38 @@
            Rgb(0x56, 0xd4, 0xdd),
            Rgb(0xff, 0xff, 0xff),
          ],
@@ -264,16 +265,18 @@ index a10552c..a83ee88 100644
 -        down: Rgb(0xa3, 0xac, 0xb8),
 -        done: Rgb(0x79, 0xc0, 0xff),
 -        failed: Rgb(0xff, 0xa1, 0x98),
+-        attention: Rgb(0xf0, 0x88, 0x3e),
 +        mark: Rgb(0x91, 0x98, 0xa1).into(),
 +        up: Rgb(0x56, 0xd3, 0x64).into(),
 +        pending: Rgb(0xe3, 0xb3, 0x41).into(),
 +        down: Rgb(0xa3, 0xac, 0xb8).into(),
 +        done: Rgb(0x79, 0xc0, 0xff).into(),
 +        failed: Rgb(0xff, 0xa1, 0x98).into(),
++        attention: Rgb(0xf0, 0x88, 0x3e).into(),
        },
      }
    }
-@@ -149,7 +169,7 @@ impl Theme {
+@@ -152,7 +173,7 @@
      let text = Rgb(0x1f, 0x23, 0x28);
      Theme {
        dark: false,
@@ -282,7 +285,7 @@ index a10552c..a83ee88 100644
          fg: text,
          bg,
          ansi: [
-@@ -170,37 +190,37 @@ impl Theme {
+@@ -173,38 +194,38 @@
            Rgb(0x31, 0x92, 0xaa),
            Rgb(0x8c, 0x95, 0x9f),
          ],
@@ -337,16 +340,18 @@ index a10552c..a83ee88 100644
 -        down: Rgb(0x59, 0x63, 0x6e),
 -        done: Rgb(0x09, 0x69, 0xda),
 -        failed: Rgb(0xd1, 0x24, 0x2f),
+-        attention: Rgb(0xbc, 0x4c, 0x00),
 +        mark: Rgb(0x59, 0x63, 0x6e).into(),
 +        up: Rgb(0x1a, 0x7f, 0x37).into(),
 +        pending: Rgb(0x9a, 0x67, 0x00).into(),
 +        down: Rgb(0x59, 0x63, 0x6e).into(),
 +        done: Rgb(0x09, 0x69, 0xda).into(),
 +        failed: Rgb(0xd1, 0x24, 0x2f).into(),
++        attention: Rgb(0xbc, 0x4c, 0x00).into(),
        },
      }
    }
-@@ -240,8 +260,8 @@ impl BlockTheme {
+@@ -244,8 +265,8 @@
      }
    }
  
@@ -357,7 +362,7 @@ index a10552c..a83ee88 100644
      let (border, title) = if focused {
        (self.border_focused, self.title_focused)
      } else {
-@@ -265,11 +285,8 @@ impl BlockTheme {
+@@ -269,11 +290,8 @@
  
  impl BlockStyle {
    /// The same attrs on another background: a list row that is selected.
@@ -372,10 +377,9 @@ index a10552c..a83ee88 100644
        border: on_bg(self.border),
        title: on_bg(self.title),
 diff --git a/src/console/ui_header.rs b/src/console/ui_header.rs
-index d80da4e..18ae6c8 100644
 --- a/src/console/ui_header.rs
 +++ b/src/console/ui_header.rs
-@@ -2,7 +2,7 @@ use unicode_width::UnicodeWidthStr;
+@@ -2,7 +2,7 @@
  
  use crate::console::theme::Theme;
  use crate::runner::{RunnerKind, RunnerSpec};
@@ -384,7 +388,7 @@ index d80da4e..18ae6c8 100644
  
  /// The badge at the bar's left end. `≡` is in every monospace font and
  /// reads as "menu".
-@@ -73,7 +73,7 @@ pub fn render_header(
+@@ -75,7 +75,7 @@
        || info.held.is_some_and(|held| hit.contains(held.x, held.y))
    };
    let bg = block.header_bg.into();
@@ -393,7 +397,7 @@ index d80da4e..18ae6c8 100644
    let text = on_bg(block.text);
    let dim = on_bg(block.dim);
    grid.fill_area(area, ' ', text);
-@@ -117,7 +117,7 @@ pub fn render_header(
+@@ -119,7 +119,7 @@
      Style::default()
        .bg(logo_bg.into())
        .fg(block.logo_fg.into())
@@ -402,7 +406,7 @@ index d80da4e..18ae6c8 100644
    );
    hits.logo = Some(logo);
  
-@@ -137,7 +137,7 @@ pub fn render_header(
+@@ -139,7 +139,7 @@
    let project = Style::default()
      .bg(project_bg.into())
      .fg(block.header_project.into())
@@ -411,7 +415,7 @@ index d80da4e..18ae6c8 100644
    grid.fill_area(hit, ' ', project);
    let mut cells = hit;
    cells.take_left(1);
-@@ -151,7 +151,7 @@ pub fn render_header(
+@@ -153,7 +153,7 @@
    }
  
    // What the config and the tasks disagree on, each a button.
@@ -421,19 +425,18 @@ index d80da4e..18ae6c8 100644
      if caption.width() + 1 > line.width as usize {
        return None;
 diff --git a/src/console/ui_tasks.rs b/src/console/ui_tasks.rs
-index a456471..785f1b3 100644
 --- a/src/console/ui_tasks.rs
 +++ b/src/console/ui_tasks.rs
-@@ -12,7 +12,7 @@ use crate::console::theme::{TaskListTheme, Theme};
+@@ -12,7 +12,7 @@
  use crate::console::widgets::wrap::wrap;
  use crate::kernel::task::{ExitInfo, TaskKind, TaskState};
  use crate::kernel::task_path::is_at_or_under;
--use crate::term::{Grid, Rgb, grid::Rect, style::Style};
-+use crate::term::{Color, Grid, grid::Rect, style::Style};
+-use crate::term::{Grid, Progress, Rgb, grid::Rect, style::Style};
++use crate::term::{Color, Grid, Progress, grid::Rect, style::Style};
  
  /// Blank cells between the border and each row.
  pub(crate) const PAD: u16 = 1;
-@@ -96,9 +96,9 @@ pub fn render_tasks(
+@@ -78,9 +78,9 @@
      let carried = dragging
        .as_ref()
        .is_some_and(|(from, _)| is_at_or_under(path.as_str(), from.as_str()));
@@ -445,7 +448,16 @@ index a456471..785f1b3 100644
      };
      let (status_text, status_color) = match node {
        Node::Task(task) => task_status(task, &theme.tasks),
-@@ -219,7 +219,7 @@ pub fn render_tasks(
+@@ -227,7 +227,7 @@
+ pub(crate) fn progress_label(
+   progress: Progress,
+   theme: &TaskListTheme,
+-) -> (String, Rgb) {
++) -> (String, Color) {
+   match progress {
+     Progress::Normal(v) => (format!("{v}%"), theme.done),
+     Progress::Error(Some(v)) => (format!("{v}%"), theme.failed),
+@@ -241,7 +241,7 @@
  fn task_status(
    task: &TaskView,
    theme: &TaskListTheme,
@@ -454,7 +466,7 @@ index a456471..785f1b3 100644
    match (task.kind, task.status) {
      (TaskKind::Service, TaskState::Ready) => {
        return (Cow::from(" UP "), theme.up);
-@@ -299,7 +299,7 @@ fn task_status(
+@@ -321,7 +321,7 @@
  fn group_status(
    group: &Group,
    theme: &TaskListTheme,
@@ -463,7 +475,7 @@ index a456471..785f1b3 100644
    let color = if group.failed > 0 {
      theme.failed
    } else if group.pending > 0 {
-@@ -327,7 +327,7 @@ mod tests {
+@@ -349,7 +349,7 @@
      kind: TaskKind,
      status: TaskState,
      (wanted, live): (bool, bool),
@@ -473,19 +485,44 @@ index a456471..785f1b3 100644
        id: TaskId(1),
        runner: RunnerId(1),
 diff --git a/src/console/ui_term.rs b/src/console/ui_term.rs
-index 11e26ec..40cbc55 100644
 --- a/src/console/ui_term.rs
 +++ b/src/console/ui_term.rs
-@@ -54,7 +54,7 @@ pub fn render_term(
+@@ -75,12 +75,12 @@
    }
  
    let inner = block.inner();
 -  render_frame(frame, inner, grid, &theme.palette);
 +  render_frame(frame, inner, grid, theme.palette.as_ref());
+   if let Some(copied) = &state.copied {
+     // The badge ends at the screen's right edge, inside a wider pane.
+     let width = inner.width.min(frame.size.width);
+     let shown = Rect::new(inner.x, inner.y, width, inner.height);
+-    render_copied(copied.chars, shown, grid, &theme.palette);
++    render_copied(copied.chars, shown, grid, theme.palette.as_ref());
+   }
  
    if active
-     && let Some(cursor) = frame.cursor
-@@ -107,15 +107,13 @@ fn render_group(
+@@ -99,7 +99,7 @@
+ /// How many characters a copy took, in place of the COPY badge it ends:
+ /// the top-right corner of `area`, in the badge's colors. Nothing when it
+ /// does not fit.
+-fn render_copied(chars: usize, area: Rect, grid: &mut Grid, palette: &Palette) {
++fn render_copied(chars: usize, area: Rect, grid: &mut Grid, palette: Option<&Palette>) {
+   let unit = if chars == 1 { "char" } else { "chars" };
+   let text = format!(" copied {chars} {unit} to clipboard ");
+   let width = text.width() as u16;
+@@ -107,8 +107,8 @@
+     return;
+   }
+   let style = Style {
+-    fg: palette.fg(COPY_BADGE.fg).into(),
+-    bg: palette.bg(COPY_BADGE.bg).into(),
++    fg: palette.map_or(COPY_BADGE.fg, |p| p.fg(COPY_BADGE.fg).into()),
++    bg: palette.map_or(COPY_BADGE.bg, |p| p.bg(COPY_BADGE.bg).into()),
+     ..COPY_BADGE
+   };
+   let at = Rect::new(area.right() - width, area.y, width, 1);
+@@ -153,15 +153,13 @@
    }
  }
  
@@ -504,7 +541,7 @@ index 11e26ec..40cbc55 100644
  ) {
    // Styles, links and clusters are interned per grid: each of the
    // frame's is mapped once. Scalars, blanks and continuations carry over
-@@ -159,8 +157,8 @@ pub fn render_frame(
+@@ -205,8 +203,8 @@
              })
            };
            let id = grid.intern_style(Style {
@@ -515,11 +552,28 @@ index 11e26ec..40cbc55 100644
              link,
              ..source
            });
+@@ -389,7 +387,7 @@
+       },
+       0,
+     );
+-    render_copied(5, Rect::new(2, 1, 36, 3), &mut grid, &palette);
++    render_copied(5, Rect::new(2, 1, 36, 3), &mut grid, palette.as_ref());
+     // Ends at the area's right edge, column 38, on its first row.
+     assert_eq!(
+       grid.row_text(1),
+@@ -405,7 +403,7 @@
+       },
+       0,
+     );
+-    render_copied(5, Rect::new(0, 0, 20, 2), &mut grid, &palette);
++    render_copied(5, Rect::new(0, 0, 20, 2), &mut grid, palette.as_ref());
+     assert_eq!(grid.row_text(0), "");
+   }
+ }
 diff --git a/src/console/widgets/text_input.rs b/src/console/widgets/text_input.rs
-index 34614aa..33ad010 100644
 --- a/src/console/widgets/text_input.rs
 +++ b/src/console/widgets/text_input.rs
-@@ -3,7 +3,7 @@ use unicode_width::UnicodeWidthStr;
+@@ -3,7 +3,7 @@
  
  use crate::console::theme::BlockStyle;
  use crate::term::{
@@ -528,7 +582,7 @@ index 34614aa..33ad010 100644
    grid::{Pos, Rect},
    key::{Key, KeyCode, KeyMods},
    style::Style,
-@@ -55,7 +55,7 @@ pub fn render_text_field(
+@@ -55,7 +55,7 @@
    placeholder: &str,
    suggestion: Option<&str>,
    style: &BlockStyle,
@@ -537,7 +591,7 @@ index 34614aa..33ad010 100644
  ) -> Pos {
    let (value, cursor, attrs) = if input.value().is_empty() {
      (suggestion.unwrap_or(placeholder), 0, style.placeholder)
-@@ -66,7 +66,7 @@ pub fn render_text_field(
+@@ -66,7 +66,7 @@
    // Blanks are in the text's color too: a terminal without underline
    // colors (tmux, unless told the outer terminal has them) draws the
    // line in the text's, and so in one color across.
@@ -546,7 +600,7 @@ index 34614aa..33ad010 100644
    grid.fill_area(area, ' ', attrs);
    let drawn = grid.draw_text(area, value, attrs);
    let typed = input.value();
-@@ -76,7 +76,7 @@ pub fn render_text_field(
+@@ -76,7 +76,7 @@
    {
      let mut after = area;
      after.take_left(drawn.width);
@@ -555,7 +609,7 @@ index 34614aa..33ad010 100644
      grid.draw_text(after, rest, ghost);
    }
    Pos {
-@@ -191,7 +191,7 @@ mod tests {
+@@ -192,7 +192,7 @@
            let cell = *grid.cell_mut(Pos { col, row: 0 }).unwrap();
            let shown = grid.style_of(cell.style);
            assert!(shown.underlined());
@@ -565,10 +619,9 @@ index 34614aa..33ad010 100644
          })
          .collect::<Vec<_>>()
 diff --git a/src/docs/config/user.md b/src/docs/config/user.md
-index 6812eea..5d37eed 100644
 --- a/src/docs/config/user.md
 +++ b/src/docs/config/user.md
-@@ -47,7 +47,7 @@ keymap:
+@@ -47,7 +47,7 @@
  - key: tui.theme
    type: auto | dark | light
    default: auto
@@ -576,12 +629,11 @@ index 6812eea..5d37eed 100644
 +  desc: Console colors. `auto` uses the attaching terminal's colors; `dark` and `light` use built-in palettes.
  :::
  
- ## Projects
+ ### Events {#events}
 diff --git a/src/term/color.rs b/src/term/color.rs
-index 122f5c5..229d79e 100644
 --- a/src/term/color.rs
 +++ b/src/term/color.rs
-@@ -81,10 +81,10 @@ pub enum ColorDepth {
+@@ -81,10 +81,10 @@
  
  impl Color {
    /// Only RGB colors move; the others have no value to move from.
@@ -597,10 +649,9 @@ index 122f5c5..229d79e 100644
    }
  
 diff --git a/src/term/screen/graphics_tests.rs b/src/term/screen/graphics_tests.rs
-index a619a4c..2b655da 100644
 --- a/src/term/screen/graphics_tests.rs
 +++ b/src/term/screen/graphics_tests.rs
-@@ -460,7 +460,7 @@ fn composed_frames_carry_clipped_images() {
+@@ -460,7 +460,7 @@
      0,
    );
    // A pane four columns wide at (5, 2): the image is cut to it.
@@ -610,10 +661,9 @@ index a619a4c..2b655da 100644
    assert_eq!(composed.placements.len(), 1);
    let p = &composed.placements[0];
 diff --git a/src/term/screen/tests.rs b/src/term/screen/tests.rs
-index ea22016..e1b1bed 100644
 --- a/src/term/screen/tests.rs
 +++ b/src/term/screen/tests.rs
-@@ -936,7 +936,7 @@ fn composed_frames_apply_screen_colors() {
+@@ -1036,7 +1036,7 @@
      },
      0,
    );
@@ -622,7 +672,7 @@ index ea22016..e1b1bed 100644
    for col in [0, 3] {
      let cell = grid.visible_cell(Pos { row: 0, col }).unwrap();
      let style = grid.style_of(cell.style);
-@@ -1189,3 +1189,19 @@ mod log_lines {
+@@ -1289,3 +1289,19 @@
      assert_eq!(logged(&mut restored), ["open", "d", "e"]);
    }
  }
