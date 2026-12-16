@@ -305,6 +305,15 @@ test("the executor resolves models from its own catalog and rejects unknown mode
   assert.equal(upstream.requests.length, 1, "a sandbox-supplied baseUrl does not redirect the request");
 });
 
+test("a resumed sandbox with a larger context window fails before sending the transcript", async () => {
+  const { upstream, sandbox, model } = await fixture({ "auth.json": { anthropic: { type: "api_key", key: API_KEY } } });
+  const contextWindow = model.contextWindow + 1;
+  const { message } = await run(sandbox, { ...model, contextWindow });
+  assert.equal(message.stopReason, "error");
+  assert.match(message.errorMessage, new RegExp(`sandbox: ${contextWindow}, host: ${model.contextWindow}`));
+  assert.equal(upstream.requests.length, 0);
+});
+
 test("callback failures in the sandbox fail the request without exposing credentials", async () => {
   const { upstream, sandbox, model } = await fixture({ "auth.json": { anthropic: { type: "api_key", key: API_KEY } } });
   const { message } = await run(sandbox, model, {

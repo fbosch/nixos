@@ -415,7 +415,7 @@ new file mode 100644
 index 0000000..3ca1ebf
 --- /dev/null
 +++ b/packages/coding-agent/src/core/model-executor.ts
-@@ -0,0 +1,1324 @@
+@@ -0,0 +1,1336 @@
 +/**
 + * Credential-free model requests for sandboxed sessions.
 + *
@@ -460,7 +460,7 @@ index 0000000..3ca1ebf
 +import { getConfigValueEnvVarNames, isCommandConfigValue, resolveConfigValue } from "./resolve-config-value.ts";
 +
 +export const MODEL_EXECUTOR_SOCKET_ENV = "PI_MODEL_EXECUTOR_SOCKET";
-+const PROTOCOL = 1;
++const PROTOCOL = 2;
 +const MAX_FRAME_BYTES = 64 * 1024 * 1024;
 +const REDACTED = "[redacted]";
 +const MIN_SECRET_LENGTH = 8;
@@ -1001,6 +1001,7 @@ index 0000000..3ca1ebf
 +				operation: "streamSimple",
 +				provider: model.provider,
 +				modelId: model.id,
++				contextWindow: model.contextWindow,
 +				context,
 +				options: relayedOptions(options),
 +				auth: { auth: auth.auth, ...(auth.env === undefined ? {} : { env: auth.env }) },
@@ -1106,6 +1107,7 @@ index 0000000..3ca1ebf
 +function parseRequest(frame: Frame): {
 +	provider: string;
 +	modelId: string;
++	contextWindow: number;
 +	context: TranscriptContext;
 +	options: Record<string, unknown>;
 +	callbacks: Record<string, boolean>;
@@ -1113,6 +1115,9 @@ index 0000000..3ca1ebf
 +} {
 +	if (typeof frame.provider !== "string" || typeof frame.modelId !== "string") {
 +		throw new Error("Model executor request must name a provider and model");
++	}
++	if (typeof frame.contextWindow !== "number" || !Number.isSafeInteger(frame.contextWindow) || frame.contextWindow < 0) {
++		throw new Error("Model executor request has an invalid context window");
 +	}
 +	if (!isRecord(frame.context) || !Array.isArray(frame.context.messages)) {
 +		throw new Error("Model executor request has an invalid context");
@@ -1128,6 +1133,7 @@ index 0000000..3ca1ebf
 +	return {
 +		provider: frame.provider,
 +		modelId: frame.modelId,
++		contextWindow: frame.contextWindow,
 +		context: { messages: frame.context.messages } as TranscriptContext,
 +		options,
 +		callbacks,
@@ -1680,6 +1686,12 @@ index 0000000..3ca1ebf
 +		parsed = parseRequest(frame);
 +		model = await state.resolveModel(parsed.provider, parsed.modelId, controller.signal);
 +		if (!model) throw new Error(`Unknown model: ${parsed.provider}/${parsed.modelId}`);
++		// The sandbox reports its budget for comparison only. Never override the trusted host model.
++		if (parsed.contextWindow !== model.contextWindow) {
++			throw new Error(
++				`Context window mismatch for ${model.provider}/${model.id} (sandbox: ${parsed.contextWindow}, host: ${model.contextWindow}). Align the sandbox and host models.json settings, then restart Pi.`,
++			);
++		}
 +		auth = requestAuth(state, model.provider, parsed.auth);
 +	} catch (error) {
 +		return fail(error);
