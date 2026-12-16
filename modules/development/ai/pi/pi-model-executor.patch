@@ -1,3 +1,21 @@
+diff --git a/packages/coding-agent/src/core/provider-composer.ts b/packages/coding-agent/src/core/provider-composer.ts
+--- a/packages/coding-agent/src/core/provider-composer.ts
++++ b/packages/coding-agent/src/core/provider-composer.ts
+@@ -760 +760,13 @@ export function composeModelProvider(
+-		return models.map((model) => applyModelOverrides(model, config));
++		const resolved = models.map((model) => applyModelOverrides(model, config));
++		if (providerId !== "openai-codex") return resolved;
++		// Project the same IDs in the sandbox and executor, after refresh and user overrides.
++		const ids = new Set(resolved.map((model) => model.id));
++		const aliases: AnyModel[] = [];
++		for (const model of resolved) {
++			if (!isModelType(model, "chat") || model.api !== "openai-codex-responses" || model.id.endsWith("-fast")) continue;
++			const id = `${model.id}-fast`;
++			if (ids.has(id)) continue;
++			const alias = { ...model, id, name: `${model.name} Fast`, codexFastBaseId: model.id };
++			aliases.push(applyModelOverrides(alias, config));
++		}
++		return [...resolved, ...aliases];
 diff --git a/packages/coding-agent/src/core/auth-storage.ts b/packages/coding-agent/src/core/auth-storage.ts
 index 5a8fa41..df654c7 100644
 --- a/packages/coding-agent/src/core/auth-storage.ts
