@@ -1615,11 +1615,11 @@
         "systems": "systems_2"
       },
       "locked": {
-        "lastModified": 1797484138,
-        "narHash": "sha256-haTAgqYAvsFsKxnlyjUzSDGZiHhM/m+kA44BgQLnKvs=",
+        "lastModified": 1797499250,
+        "narHash": "sha256-Ok2HCXOsiHl3UUceh8AZQFVYEk6N9x+XtvEjAAg00S4=",
         "owner": "numtide",
         "repo": "llm-agents.nix",
-        "rev": "4c38182705abbceb60ade2a401c1d912635e3dbc",
+        "rev": "9a7d0a883d1da85d420eb58839fba7b857b213c7",
         "type": "github"
       },
       "original": {
@@ -2071,11 +2071,11 @@
         "nixpkgs-darwin-x64": "nixpkgs-darwin-x64"
       },
       "locked": {
-        "lastModified": 1797489571,
-        "narHash": "sha256-Prt5ahlGXr4x+ns6Je4bQ4X8Y/aKck+a7K+69NKslK0=",
+        "lastModified": 1797517537,
+        "narHash": "sha256-zYFMSyrvJ5aVMjPWWDu9ZroQM/9ysHIjREWMtWkDXW0=",
         "owner": "earendil-works",
         "repo": "pi",
-        "rev": "58775c62c1b35b2335c913b7b9a541242010360a",
+        "rev": "ddac6a1e70059a6eb27ae1c9ac06ab8db0970989",
         "type": "github"
       },
       "original": {
@@ -2497,11 +2497,11 @@
         "rust-overlay": "rust-overlay_2"
       },
       "locked": {
-        "lastModified": 1797417778,
-        "narHash": "sha256-5PILDH03OwpNGydyL3PVZJ75NZxFNq4d2IildPMszjY=",
+        "lastModified": 1797495336,
+        "narHash": "sha256-y8osu5eJrkXA0Fq+bakHiQyQmsm8rWJJtHpYa/jLuek=",
         "owner": "max-sixty",
         "repo": "worktrunk",
-        "rev": "f04763269500698b263b42dcf0c301fe3f6fc481",
+        "rev": "7b983960e5beba90bd527b839b15ce887dd42410",
         "type": "github"
       },
       "original": {
