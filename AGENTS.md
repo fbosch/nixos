@@ -2,7 +2,7 @@
 
 This repository uses a dendritic-style Nix flake layout for NixOS and Home Manager modules.
 
-When command-line diagnostics are needed, ask whether you should run the commands instead of instructing the user to run them. Exception: if the command needs elevated permissions (sudo), instruct the user to run it.
+Treat pasted error output as a request to diagnose it. Run non-privileged diagnostics directly without asking. If a command requires `sudo`, instruct the user to run it.
 
 ## Cross-host builds and deployment
 

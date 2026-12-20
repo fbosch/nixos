@@ -264,8 +264,8 @@ diff --git a/packages/coding-agent/src/core/sdk.ts b/packages/coding-agent/src/c
  import { AgentSession, markRuntimeStreamFunction } from "./agent-session.ts";
 +import { prepareModelAvailability } from "./extensions/model-availability.ts";
  import { formatNoModelsAvailableMessage } from "./auth-guidance.ts";
+ import { handleBillingResponse } from "./billing.ts";
  import { CacheWarmer } from "./cache-warmer.ts";
- import { getClientIdentity } from "./client-identity.ts";
 @@ -188,7 +189,15 @@
   * });
   * ```

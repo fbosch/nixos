@@ -27,6 +27,19 @@ namespace {
     constexpr int                   MAXIMUM_OUTLINE_PIXELS         = 8;
     constexpr Config::INTEGER       DEFAULT_OUTLINE_COLOR          = 0xF56099C0;
 
+    constexpr const char*           OUTLINE_VERTEX_SHADER = R"GLSL(#version 300 es
+
+uniform mat3 proj;
+in vec2 pos;
+in vec2 texcoord;
+out vec2 v_texcoord;
+
+void main() {
+    gl_Position = vec4(proj * vec3(pos, 1.0), 1.0);
+    v_texcoord = texcoord;
+}
+)GLSL";
+
     constexpr const char*           OUTLINE_FRAGMENT_SHADER = R"GLSL(
 #version 300 es
 
@@ -98,11 +111,11 @@ void main() {
         if (g_shader)
             return true;
 
-        if (g_shaderFailed || !Render::GL::gl() || !Render::GL::gl()->m_shadersInitialized || !Render::GL::gl()->m_shaders)
+        if (g_shaderFailed || !Render::GL::gl())
             return false;
 
         auto shader = makeShared<CShader>();
-        if (!shader->createProgram(Render::GL::gl()->m_shaders->TEXVERTSRC, OUTLINE_FRAGMENT_SHADER, true, true)) {
+        if (!shader->createProgram(OUTLINE_VERTEX_SHADER, OUTLINE_FRAGMENT_SHADER, true, true)) {
             g_shaderFailed = true;
             return false;
         }
@@ -364,7 +377,7 @@ APICALL EXPORT void PLUGIN_EXIT() {
 
     if (g_shader) {
         Render::GL::gl()->makeEGLCurrent();
-        if (Render::GL::gl()->m_shadersInitialized)
+        if (Render::shaderLoader())
             Render::GL::gl()->useShader(Render::GL::gl()->getShaderVariant(SH_FRAG_PASSTHRURGBA));
     }
     g_shader.reset();
