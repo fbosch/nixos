@@ -2,7 +2,7 @@
 #include <hyprland/src/ipc/s2/S2.hpp>
 #include <hyprland/src/managers/input/InputManager.hpp>
 #include <hyprland/src/output/Monitor.hpp>
-#include <hyprland/src/plugins/PluginAPI.hpp>
+#include "../common/plugin_api.hpp"
 #include <hyprland/src/state/MonitorState.hpp>
 
 #include <format>
@@ -154,6 +154,7 @@ APICALL EXPORT std::string PLUGIN_API_VERSION() {
 }
 
 APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
+    plugin_api::requireMatchingBuild("pointer-edge-hooks");
     CPluginInitializationGuard cleanup;
     if (!HyprlandAPI::addLuaFunction(handle, "pointer_edge_hooks", "start", startPointer) ||
         !HyprlandAPI::addLuaFunction(handle, "pointer_edge_hooks", "stop", stopPointerLua) ||

@@ -8,7 +8,7 @@
 #include <hyprland/src/managers/input/InputManager.hpp>
 #include <hyprland/src/managers/eventLoop/EventLoopManager.hpp>
 #include <hyprland/src/output/Monitor.hpp>
-#include <hyprland/src/plugins/PluginAPI.hpp>
+#include "../common/plugin_api.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -397,6 +397,7 @@ APICALL EXPORT std::string PLUGIN_API_VERSION() {
 }
 
 APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
+    plugin_api::requireMatchingBuild("custom-layout-resize");
     g_handle = handle;
 
     if (!HyprlandAPI::addLuaFunction(handle, "custom_layout_resize", "start", startResize) || !HyprlandAPI::addLuaFunction(handle, "custom_layout_resize", "stop", stopResizeLua) ||

@@ -1,6 +1,5 @@
 #include "position_writer.hpp"
 
-#include <hyprland/src/config/ConfigValue.hpp>
 #include <hyprland/src/desktop/rule/Engine.hpp>
 #include <hyprland/src/desktop/rule/windowRule/WindowRule.hpp>
 #include <hyprland/src/desktop/rule/windowRule/WindowRuleEffectContainer.hpp>
@@ -13,13 +12,12 @@
 #include <hyprland/src/managers/eventLoop/EventLoopManager.hpp>
 #include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
 #include <hyprland/src/output/Monitor.hpp>
-#include <hyprland/src/plugins/PluginAPI.hpp>
+#include "../common/plugin_api.hpp"
 #include <hyprland/src/state/MonitorState.hpp>
 
 #include <algorithm>
 #include <cstdlib>
 #include <cstdio>
-#include <dlfcn.h>
 #include <format>
 #include <stdexcept>
 #include <initializer_list>
@@ -161,12 +159,9 @@ namespace {
     Records g_records;
     bool g_dirty = false;
     uint64_t g_generation = 0;
-    CHyprSignalListener g_openListener, g_closeListener, g_moveListener, g_buttonListener, g_keyListener;
+    CHyprSignalListener g_openListener, g_closeListener, g_motionListener, g_endedListener, g_buttonListener, g_keyListener;
     PHLWINDOWREF g_drag, g_suppressedDrag;
     PHLMONITORREF g_dragReleaseMonitor;
-    bool g_dragMotion = false;
-    bool g_dragQualified = false;
-    uint64_t g_syncSequence = 0;
     uint64_t g_explicitSequence = 0;
     struct SExplicitCapture {
         PHLWINDOWREF window;
@@ -311,44 +306,34 @@ namespace {
         enforceWindowed(applicator);
     }
 
-    bool activeDrag() {
-        if (!g_layoutManager || !g_layoutManager->dragController()) return false;
+    void captureDragMotion() {
         const auto& controller = g_layoutManager->dragController();
         const auto mode = controller->mode();
-        if (mode != MBIND_MOVE && mode != MBIND_RESIZE && mode != MBIND_RESIZE_FORCE_RATIO && mode != MBIND_RESIZE_BLOCK_RATIO) return false;
-        static auto PDRAGTHRESHOLD = CConfigValue<Config::INTEGER>("binds:drag_threshold");
-        if (*PDRAGTHRESHOLD > 0 && !controller->dragThresholdReached()) return false;
+        if (mode != MBIND_MOVE && mode != MBIND_RESIZE && mode != MBIND_RESIZE_FORCE_RATIO && mode != MBIND_RESIZE_BLOCK_RATIO) return;
         const auto target = controller->target();
-        if (!target || target->window() == g_suppressedDrag.lock() || !eligible(target->window())) return false;
-        if (g_drag.lock() != target->window()) {
-            g_drag = target->window();
-            g_dragReleaseMonitor.reset();
-            g_dragMotion = false;
-            g_dragQualified = false;
-        }
-        g_dragQualified = true;
-        return true;
+        if (!target) return;
+        const auto window = target->window();
+        if (!eligible(window) || window == g_suppressedDrag.lock()) return;
+        g_drag = window;
     }
-    void syncDrag() {
-        g_syncSequence = 0;
-        if (g_suppressedDrag.lock() && g_layoutManager && g_layoutManager->dragController() &&
-            !g_layoutManager->dragController()->target()) g_suppressedDrag.reset();
-        if (activeDrag()) return;
-        if (g_dragMotion && g_dragQualified && g_dragReleaseMonitor.lock())
-            if (const auto window = g_drag.lock(); window && window->m_monitor.lock() == g_dragReleaseMonitor.lock()) capture(window);
+
+    void captureReleaseMonitor() {
+        // The controller drops its target before emitting ended.
+        const auto window = g_drag.lock();
+        if (!window) return;
+        const auto target = g_layoutManager->dragController()->target();
+        if (target && target->window() == window) g_dragReleaseMonitor = window->m_monitor;
+    }
+
+    void finishDrag() {
+        const auto window = g_drag.lock();
+        const auto monitor = g_dragReleaseMonitor.lock();
         g_drag.reset();
         g_dragReleaseMonitor.reset();
-        g_dragMotion = g_dragQualified = false;
+        g_suppressedDrag.reset();
+        if (window && monitor && window->m_monitor.lock() == monitor) capture(window);
     }
-    void scheduleSync(bool beforeRelease) {
-        // Input release is delivered before dragEnd; preserve the target first.
-        if (beforeRelease && activeDrag())
-            if (const auto window = g_drag.lock()) g_dragReleaseMonitor = window->m_monitor;
-        if (!g_drag.lock() && !g_suppressedDrag.lock() &&
-            (!g_layoutManager || !g_layoutManager->dragController() || !g_layoutManager->dragController()->target())) return;
-        if (!g_syncSequence && g_pEventLoopManager)
-            g_syncSequence = g_pEventLoopManager->doLater([] { syncDrag(); });
-    }
+
     int fail(lua_State* state, const std::string& message) {
         lua_pushnil(state);
         lua_pushlstring(state, message.data(), message.size());
@@ -461,9 +446,8 @@ namespace {
             return fail(state, "state file must be inside XDG_STATE_HOME (or HOME/.local/state)");
         std::string error;
         // Cancel old-generation capture callbacks before draining their immutable writer snapshots.
-        if (g_syncSequence && g_pEventLoopManager) g_pEventLoopManager->removeDoLater(g_syncSequence);
         if (g_explicitSequence && g_pEventLoopManager) g_pEventLoopManager->removeDoLater(g_explicitSequence);
-        g_syncSequence = g_explicitSequence = 0;
+        g_explicitSequence = 0;
         g_explicitWindows.clear();
         g_suppressedDrag.reset();
         if (g_layoutManager && g_layoutManager->dragController()) {
@@ -471,7 +455,6 @@ namespace {
         }
         g_drag.reset();
         g_dragReleaseMonitor.reset();
-        g_dragMotion = g_dragQualified = false;
         if (g_dirty) queueSave();
         if (!g_writer.drain(error)) {
             warning(error.c_str()); return fail(state, "pending state write failed: " + error);
@@ -505,14 +488,12 @@ namespace {
         return 1;
     }
     void cleanup() {
-        if (g_syncSequence && g_pEventLoopManager) g_pEventLoopManager->removeDoLater(g_syncSequence);
         if (g_explicitSequence && g_pEventLoopManager) g_pEventLoopManager->removeDoLater(g_explicitSequence);
-        g_syncSequence = g_explicitSequence = 0;
-        g_openListener.reset(); g_closeListener.reset(); g_moveListener.reset(); g_buttonListener.reset(); g_keyListener.reset();
+        g_explicitSequence = 0;
+        g_openListener.reset(); g_closeListener.reset(); g_motionListener.reset(); g_endedListener.reset(); g_buttonListener.reset(); g_keyListener.reset();
         if (g_recheckHook) { g_recheckHook->unhook(); g_recheckHook = nullptr; g_recheckRules = nullptr; }
         if (g_ruleHook) { g_ruleHook->unhook(); g_ruleHook = nullptr; g_readRules = nullptr; }
         g_drag.reset(); g_suppressedDrag.reset(); g_dragReleaseMonitor.reset(); g_explicitWindows.clear();
-        g_dragMotion = g_dragQualified = false;
         if (g_dirty) queueSave();
         std::string error;
         if (!g_writer.drain(error)) warning(error.c_str());
@@ -529,9 +510,9 @@ namespace {
 
 APICALL EXPORT std::string PLUGIN_API_VERSION() { return HYPRLAND_API_VERSION; }
 APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
-    // Compare against the build headers, not a manually maintained supported commit.
-    if (std::string_view(__hyprland_api_get_hash()) != __hyprland_api_get_client_hash())
-        throw std::runtime_error("persistent-position: Hyprland build/runtime mismatch; rebuild the plugin");
+    plugin_api::requireMatchingBuild("persistent-position");
+    if (!g_layoutManager || !g_layoutManager->dragController() || !g_pEventLoopManager)
+        throw std::runtime_error("persistent-position: drag controller or event loop unavailable");
     if (!HyprlandAPI::addLuaFunction(handle, "persistent_position", "configure", configure) ||
         !HyprlandAPI::addLuaFunction(handle, "persistent_position", "state_version", stateVersion) ||
         !HyprlandAPI::addLuaFunction(handle, "persistent_position", "rule_api_version", ruleApiVersion) ||
@@ -550,8 +531,8 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
         g_effectIds[i] = id;
     }
     g_effectsRegistered = true;
-    const auto source = ::dlsym(RTLD_DEFAULT, "_ZN7Desktop4Rule21CWindowRuleApplicator15readStaticRulesEb");
-    const auto recheckSource = ::dlsym(RTLD_DEFAULT, "_ZN7Desktop4Rule21CWindowRuleApplicator18recheckStaticRulesEv");
+    const auto source = plugin_api::uniqueFunction(handle, "readStaticRules", "Desktop::Rule::CWindowRuleApplicator::readStaticRules(bool)");
+    const auto recheckSource = plugin_api::uniqueFunction(handle, "recheckStaticRules", "Desktop::Rule::CWindowRuleApplicator::recheckStaticRules()");
     if (!source || !recheckSource ||
         !(g_ruleHook = HyprlandAPI::createFunctionHook(handle, source, reinterpret_cast<const void*>(&readRules))) || !g_ruleHook->hook()) {
         cleanup();
@@ -566,12 +547,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     g_writer.start();
     g_openListener = Event::bus()->m_events.window.openEarly.listen([](PHLWINDOW window) { onOpen(window); });
     g_closeListener = Event::bus()->m_events.window.close.listen([](PHLWINDOW window) {
-        if (g_drag.lock() == window) {
-            if (g_dragMotion && g_dragQualified && window->m_monitor.lock() == g_dragReleaseMonitor.lock()) capture(window);
-            g_drag.reset();
-            g_dragReleaseMonitor.reset();
-            g_dragMotion = g_dragQualified = false;
-        }
+        if (g_drag.lock() == window) finishDrag();
         const auto it = std::ranges::find_if(g_explicitWindows, [&window](const auto& queued) { return queued.window.lock() == window; });
         if (it != g_explicitWindows.end()) {
             if (window->m_monitor.lock() == it->monitor.lock()) capture(window);
@@ -579,22 +555,15 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
         }
         if (g_dirty) queueSave();
     });
-    g_moveListener = Event::bus()->m_events.input.mouse.move.listen([](const auto&, auto&) {
-        if (g_layoutManager && g_layoutManager->dragController()) {
-            const auto target = g_layoutManager->dragController()->target();
-            if (target && target->window() && target->window() != g_suppressedDrag.lock()) {
-                if (g_drag.lock() != target->window()) {
-                    g_drag = target->window();
-                    g_dragReleaseMonitor.reset();
-                    g_dragMotion = g_dragQualified = false;
-                }
-                g_dragMotion = true;
-            }
-        }
-        scheduleSync(false);
+    auto& events = g_layoutManager->dragController()->m_events;
+    g_motionListener = events.motion.listen(captureDragMotion);
+    g_endedListener = events.ended.listen(finishDrag);
+    g_buttonListener = Event::bus()->m_events.input.mouse.button.listen([](const auto& event, auto&) {
+        if (event.state == WL_POINTER_BUTTON_STATE_RELEASED) captureReleaseMonitor();
     });
-    g_buttonListener = Event::bus()->m_events.input.mouse.button.listen([](const auto&, auto&) { scheduleSync(true); });
-    g_keyListener = Event::bus()->m_events.input.keyboard.key.listen([](const auto&, auto&) { scheduleSync(true); });
+    g_keyListener = Event::bus()->m_events.input.keyboard.key.listen([](const auto& event, auto&) {
+        if (event.state == WL_KEYBOARD_KEY_STATE_RELEASED) captureReleaseMonitor();
+    });
     return {"persistent-position", "Durable native floating geometry and PiP persistence", "local", "0.2.0"};
 }
 APICALL EXPORT void PLUGIN_EXIT() {

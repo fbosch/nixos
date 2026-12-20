@@ -11,7 +11,7 @@
 #include <hyprland/src/desktop/view/window/WindowPresentation.hpp>
 #include <hyprland/src/event/EventBus.hpp>
 #include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
-#include <hyprland/src/plugins/PluginAPI.hpp>
+#include "../common/plugin_api.hpp"
 #include <hyprland/src/render/Framebuffer.hpp>
 #include <hyprland/src/render/OpenGL.hpp>
 #include <hyprland/src/render/Renderer.hpp>
@@ -604,21 +604,11 @@ void main() {
 
     bool installTransformHook() {
         constexpr std::string_view EXPECTED_SIGNATURE = "Desktop::View::CWindowEffectsController::hasActiveTransformers() const";
-        const auto                 functions          = HyprlandAPI::findFunctionsByName(g_handle, "hasActiveTransformers");
-        const SFunctionMatch*      match              = nullptr;
-
-        for (const auto& function : functions) {
-            if (function.demangled != EXPECTED_SIGNATURE)
-                continue;
-            if (match)
-                return false;
-            match = &function;
-        }
-
-        if (!match)
+        const auto address = plugin_api::uniqueFunction(g_handle, "hasActiveTransformers", EXPECTED_SIGNATURE);
+        if (!address)
             return false;
 
-        g_transformHook = HyprlandAPI::createFunctionHook(g_handle, match->address, reinterpret_cast<void*>(&hookHasActiveTransformers));
+        g_transformHook = HyprlandAPI::createFunctionHook(g_handle, address, reinterpret_cast<void*>(&hookHasActiveTransformers));
         if (g_transformHook && g_transformHook->hook())
             return true;
 
@@ -809,6 +799,7 @@ extern "C" __attribute__((visibility("default"))) std::string PLUGIN_API_VERSION
 }
 
 extern "C" __attribute__((visibility("default"))) PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
+    plugin_api::requireMatchingBuild("inset-border");
     g_handle = handle;
 
     g_enabled = makeShared<Config::Values::CBoolValue>("plugin:inset_border:enabled", "Draw the inset window keyline", true);

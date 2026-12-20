@@ -1,5 +1,5 @@
 #include <hyprland/src/event/EventBus.hpp>
-#include <hyprland/src/plugins/PluginAPI.hpp>
+#include "../common/plugin_api.hpp"
 #include <hyprland/src/pointer/PointerManager.hpp>
 #include <hyprland/src/config/values/types/ColorValue.hpp>
 #include <hyprland/src/config/values/types/IntValue.hpp>
@@ -315,6 +315,7 @@ APICALL EXPORT std::string PLUGIN_API_VERSION() {
 }
 
 APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
+    plugin_api::requireMatchingBuild("cursor-outline");
     if (!g_pHyprRenderer || g_pHyprRenderer->type() != IHyprRenderer::RT_GL)
         throw std::runtime_error("cursor-outline: OpenGL renderer required");
 
