@@ -11,7 +11,7 @@ if ! command -v jq >/dev/null 2>&1; then
 fi
 
 mapfile -t declared_ports < <(
-  nix eval --json ".#nixosConfigurations.${host}.config.services.exposedPorts" |
+  nix eval --no-write-lock-file --json ".#nixosConfigurations.${host}.config.services.exposedPorts" |
     jq -r '[.[] | (.tcpPorts[]? | "\(.)/tcp"), (.udpPorts[]? | "\(.)/udp")] | unique | .[]'
 )
 

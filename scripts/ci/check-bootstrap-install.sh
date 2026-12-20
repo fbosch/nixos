@@ -727,7 +727,16 @@ if [ "$(lsblk --noheadings --nodeps --raw --output MAJ:MIN "$luks_device")" != "
   printf 'resume fixture did not expose the expected LUKS partition identity\n' >&2
   exit 1
 fi
+fixture_luks_mapping_open=false
+is_block_device() {
+  [ "$1" = "/dev/mapper/cryptsystem" ] && [ "$fixture_luks_mapping_open" = "true" ]
+}
 verify_resume_storage_inactive
+if fixture_luks_mapping_open=true verify_resume_storage_inactive 2>"$tmp_dir/resume-storage-error"; then
+  printf 'resume storage validation accepted an open LUKS mapping\n' >&2
+  exit 1
+fi
+grep -Fqx 'Error    Cannot resume while the target LUKS mapping is already open: cryptsystem' "$tmp_dir/resume-storage-error"
 printf '%s\n' '2 1 0:2 / /mnt/disko-install-root/nix rw - tmpfs tmpfs rw' >"$resume_mountinfo_file"
 if verify_resume_storage_inactive >/dev/null 2>&1; then
   printf 'resume storage validation accepted an existing child mount\n' >&2
@@ -799,6 +808,14 @@ target_swap_active="true"
 test_target_install_flake="$tmp_dir/target-install-flake"
 target_install_flake="$test_target_install_flake"
 mkdir "$target_install_flake"
+cryptsetup() {
+  printf 'cleanup fixture unexpectedly invoked cryptsetup\n' >&2
+  return 1
+}
+vgchange() {
+  printf 'cleanup fixture unexpectedly invoked vgchange\n' >&2
+  return 1
+}
 cleanup_iso_install
 if [ -e "$iso_work_dir" ]; then
   printf 'ISO credential workspace was not removed\n' >&2

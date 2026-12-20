@@ -239,6 +239,10 @@ cleanup_gpg_runtime() {
   gpg_runtime_configured="false"
 }
 
+is_block_device() {
+  [ -b "$1" ]
+}
+
 cleanup_target_storage() {
   local cleanup_failed="false"
   local mapper_device
@@ -248,7 +252,7 @@ cleanup_target_storage() {
   if [ "$target_storage_active" = "false" ]; then
     return
   fi
-  if [ -z "$volume_group" ] && [ -n "$luks_mapping" ] && [ -b "/dev/mapper/$luks_mapping" ]; then
+  if [ -z "$volume_group" ] && [ -n "$luks_mapping" ] && is_block_device "/dev/mapper/$luks_mapping"; then
     mapper_device="$(readlink -f -- "/dev/mapper/$luks_mapping")"
     while read -r pv_name pv_vg; do
       [ -n "$pv_name" ] || continue
@@ -258,7 +262,7 @@ cleanup_target_storage() {
       fi
     done < <(pvs --noheadings --options pv_name,vg_name 2>/dev/null || true)
   fi
-  if [ -z "$volume_group" ] && [ -n "$target_system_device" ] && [ -b "$target_system_device" ]; then
+  if [ -z "$volume_group" ] && [ -n "$target_system_device" ] && is_block_device "$target_system_device"; then
     volume_group="$(lvs --noheadings --options vg_name "$target_system_device" 2>/dev/null || true)"
     volume_group="${volume_group//[[:space:]]/}"
   fi
@@ -289,7 +293,7 @@ cleanup_target_storage() {
       cleanup_failed="true"
     fi
   fi
-  if [ -n "$luks_mapping" ] && [ -b "/dev/mapper/$luks_mapping" ]; then
+  if [ -n "$luks_mapping" ] && is_block_device "/dev/mapper/$luks_mapping"; then
     if ! cryptsetup close "$luks_mapping"; then
       printf 'Warning  Failed to close target LUKS mapping: %s\n' "$luks_mapping" >&2
       cleanup_failed="true"
@@ -337,7 +341,7 @@ print_install_plan() {
   local kept_disks="0"
 
   configure_output_style
-  if [ -b "$target_device" ]; then
+  if is_block_device "$target_device"; then
     target_kernel_device="$(readlink -f -- "$target_device")"
     target_size="$(lsblk --noheadings --nodeps --raw --output SIZE "$target_device")"
   else
@@ -354,7 +358,7 @@ print_install_plan() {
 
   printf '\n%bCurrent target contents%b\n' "$style_heading" "$style_reset" >&2
   printf '  %b[ERASE]%b All existing partitions and data on this disk\n' "$style_erase" "$style_reset" >&2
-  if [ -b "$target_device" ]; then
+  if is_block_device "$target_device"; then
     while IFS= read -r layout_line; do
       printf '    %s\n' "$layout_line" >&2
     done < <(lsblk --list --paths --output NAME,SIZE,TYPE,FSTYPE "$target_device")
@@ -898,7 +902,7 @@ verify_resume_storage_inactive() {
     printf 'Error    Cannot resume because target partition identities are unavailable.\n' >&2
     return 1
   fi
-  if [ -b "/dev/mapper/$luks_mapping" ]; then
+  if is_block_device "/dev/mapper/$luks_mapping"; then
     printf 'Error    Cannot resume while the target LUKS mapping is already open: %s\n' "$luks_mapping" >&2
     return 1
   fi

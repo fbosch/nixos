@@ -15,16 +15,15 @@
     let
       lintScript = pkgs.writeShellApplication {
         name = "lint";
+        runtimeEnv.LINT_NIX_SYSTEM = pkgs.stdenv.hostPlatform.system;
         runtimeInputs = with pkgs; [
           statix
           deadnix
-          config.treefmt.build.wrapper
-          nixpkgs-fmt
-          shfmt
           actionlint
           shellcheck
           fish
           gum
+          jq
           nix
         ];
         text = builtins.readFile ../../scripts/dev/lint.sh;

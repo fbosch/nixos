@@ -6,11 +6,10 @@
     };
 
   flake.modules.homeManager.applications =
-    {
-      config,
-      lib,
-      pkgs,
-      ...
+    { config
+    , lib
+    , pkgs
+    , ...
     }:
     let
       faugusLaunchArguments = [
