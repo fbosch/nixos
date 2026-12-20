@@ -1,10 +1,6 @@
 #include "position_writer.hpp"
 
 #include <hyprland/src/config/ConfigValue.hpp>
-#include <hyprland/src/config/lua/types/LuaConfigBool.hpp>
-#include <hyprland/src/config/lua/types/LuaConfigString.hpp>
-#include <hyprland/src/config/values/types/BoolValue.hpp>
-#include <hyprland/src/config/values/types/StringValue.hpp>
 #include <hyprland/src/desktop/rule/Engine.hpp>
 #include <hyprland/src/desktop/rule/windowRule/WindowRule.hpp>
 #include <hyprland/src/desktop/rule/windowRule/WindowRuleEffectContainer.hpp>
@@ -14,14 +10,13 @@
 #include <hyprland/src/desktop/view/window/WindowMetadata.hpp>
 #include <hyprland/src/event/EventBus.hpp>
 #include <hyprland/src/layout/LayoutManager.hpp>
-#include <hyprland/src/eventLoop/EventLoopManager.hpp>
-#include <hyprland/src/fullscreen/FullscreenController.hpp>
+#include <hyprland/src/managers/eventLoop/EventLoopManager.hpp>
+#include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
 #include <hyprland/src/output/Monitor.hpp>
 #include <hyprland/src/plugins/PluginAPI.hpp>
 #include <hyprland/src/state/MonitorState.hpp>
 
 #include <algorithm>
-#include <cerrno>
 #include <cstdlib>
 #include <cstdio>
 #include <dlfcn.h>
@@ -30,9 +25,7 @@
 #include <initializer_list>
 #include <array>
 #include <set>
-#include <memory>
 #include <optional>
-#include <ranges>
 #include <string>
 #include <utility>
 #include <vector>
@@ -76,22 +69,21 @@ namespace {
     struct RuleValues {
         std::optional<std::string> remember;
         std::optional<std::string> profile;
-        std::array<std::optional<bool>, EFFECTS.size() - FIRST_BOOLEAN_EFFECT> overrides;
+        std::array<std::optional<std::string>, EFFECTS.size() - FIRST_BOOLEAN_EFFECT> overrides;
     };
 
     void readEffects(Desktop::Rule::CWindowRule& rule, RuleValues& values) {
         for (const auto& effect : rule.effects()) {
             const auto found = std::ranges::find(g_effectIds, effect.key);
             if (found == g_effectIds.end()) continue;
-            const auto* typed = std::get_if<Desktop::Rule::STypedRuleValue>(&effect.value);
-            if (!typed) continue;
+            const auto* value = std::get_if<std::string>(&effect.value);
+            if (!value) continue;
             const auto i = static_cast<size_t>(found - g_effectIds.begin());
-            if (i < FIRST_BOOLEAN_EFFECT) {
-                if (auto* value = dynamic_cast<Config::Lua::CLuaConfigString*>(typed->parsed.get()))
-                    (i == 0 ? values.remember : values.profile) = value->parsed();
-            } else if (auto* value = dynamic_cast<Config::Lua::CLuaConfigBool*>(typed->parsed.get())) {
-                values.overrides[i - FIRST_BOOLEAN_EFFECT] = value->parsed();
-            }
+            // v0.57.2 stores dynamic Lua rule effects as strings, including boolean literals.
+            if (i < FIRST_BOOLEAN_EFFECT)
+                (i == 0 ? values.remember : values.profile) = *value;
+            else
+                values.overrides[i - FIRST_BOOLEAN_EFFECT] = *value;
         }
     }
 
@@ -111,7 +103,17 @@ namespace {
             invalidEffect(1, *values.profile); return std::nullopt;
         }
         const bool pip = values.profile == "pip";
-        const auto& [perMonitor, restoreSize, forceWindowed, restoreMonitor] = values.overrides;
+        std::array<std::optional<bool>, EFFECTS.size() - FIRST_BOOLEAN_EFFECT> overrides;
+        for (size_t i = 0; i < values.overrides.size(); ++i) {
+            const auto& raw = values.overrides[i];
+            if (!raw) continue;
+            if (*raw != "true" && *raw != "false") {
+                invalidEffect(i + FIRST_BOOLEAN_EFFECT, *raw);
+                return std::nullopt;
+            }
+            overrides[i] = *raw == "true";
+        }
+        const auto& [perMonitor, restoreSize, forceWindowed, restoreMonitor] = overrides;
         Policy policy{
             .id = *values.remember,
             .global = !perMonitor.value_or(!pip),
@@ -142,10 +144,10 @@ namespace {
             }
             bool valid = true;
             for (size_t i = 0; i < values.overrides.size(); ++i) {
-                const auto value = values.overrides[i];
-                const bool required = i == values.overrides.size() - 1;
+                const auto& value = values.overrides[i];
+                const auto required = i == values.overrides.size() - 1 ? "true" : "false";
                 if (value && *value != required) {
-                    invalidEffect(i + FIRST_BOOLEAN_EFFECT, *value ? "true" : "false");
+                    invalidEffect(i + FIRST_BOOLEAN_EFFECT, *value);
                     valid = false;
                 }
             }
@@ -310,8 +312,8 @@ namespace {
     }
 
     bool activeDrag() {
-        if (!Layout::mgr() || !Layout::mgr()->dragController()) return false;
-        const auto& controller = Layout::mgr()->dragController();
+        if (!g_layoutManager || !g_layoutManager->dragController()) return false;
+        const auto& controller = g_layoutManager->dragController();
         const auto mode = controller->mode();
         if (mode != MBIND_MOVE && mode != MBIND_RESIZE && mode != MBIND_RESIZE_FORCE_RATIO && mode != MBIND_RESIZE_BLOCK_RATIO) return false;
         static auto PDRAGTHRESHOLD = CConfigValue<Config::INTEGER>("binds:drag_threshold");
@@ -329,8 +331,8 @@ namespace {
     }
     void syncDrag() {
         g_syncSequence = 0;
-        if (g_suppressedDrag.lock() && Layout::mgr() && Layout::mgr()->dragController() &&
-            !Layout::mgr()->dragController()->target()) g_suppressedDrag.reset();
+        if (g_suppressedDrag.lock() && g_layoutManager && g_layoutManager->dragController() &&
+            !g_layoutManager->dragController()->target()) g_suppressedDrag.reset();
         if (activeDrag()) return;
         if (g_dragMotion && g_dragQualified && g_dragReleaseMonitor.lock())
             if (const auto window = g_drag.lock(); window && window->m_monitor.lock() == g_dragReleaseMonitor.lock()) capture(window);
@@ -343,9 +345,9 @@ namespace {
         if (beforeRelease && activeDrag())
             if (const auto window = g_drag.lock()) g_dragReleaseMonitor = window->m_monitor;
         if (!g_drag.lock() && !g_suppressedDrag.lock() &&
-            (!Layout::mgr() || !Layout::mgr()->dragController() || !Layout::mgr()->dragController()->target())) return;
-        if (!g_syncSequence && EventLoop::mgr())
-            g_syncSequence = EventLoop::mgr()->doLater([] { syncDrag(); });
+            (!g_layoutManager || !g_layoutManager->dragController() || !g_layoutManager->dragController()->target())) return;
+        if (!g_syncSequence && g_pEventLoopManager)
+            g_syncSequence = g_pEventLoopManager->doLater([] { syncDrag(); });
     }
     int fail(lua_State* state, const std::string& message) {
         lua_pushnil(state);
@@ -459,13 +461,13 @@ namespace {
             return fail(state, "state file must be inside XDG_STATE_HOME (or HOME/.local/state)");
         std::string error;
         // Cancel old-generation capture callbacks before draining their immutable writer snapshots.
-        if (g_syncSequence && EventLoop::mgr()) EventLoop::mgr()->removeDoLater(g_syncSequence);
-        if (g_explicitSequence && EventLoop::mgr()) EventLoop::mgr()->removeDoLater(g_explicitSequence);
+        if (g_syncSequence && g_pEventLoopManager) g_pEventLoopManager->removeDoLater(g_syncSequence);
+        if (g_explicitSequence && g_pEventLoopManager) g_pEventLoopManager->removeDoLater(g_explicitSequence);
         g_syncSequence = g_explicitSequence = 0;
         g_explicitWindows.clear();
         g_suppressedDrag.reset();
-        if (Layout::mgr() && Layout::mgr()->dragController()) {
-            if (const auto target = Layout::mgr()->dragController()->target()) g_suppressedDrag = target->window();
+        if (g_layoutManager && g_layoutManager->dragController()) {
+            if (const auto target = g_layoutManager->dragController()->target()) g_suppressedDrag = target->window();
         }
         g_drag.reset();
         g_dragReleaseMonitor.reset();
@@ -486,13 +488,13 @@ namespace {
     }
     int captureFocused(lua_State* state) {
         const auto window = Desktop::focusState()->window();
-        if (!eligible(window) || !EventLoop::mgr()) { lua_pushboolean(state, false); return 1; }
+        if (!eligible(window) || !g_pEventLoopManager) { lua_pushboolean(state, false); return 1; }
         const auto policy = matching(window);
         if (!policy || !policy->genericGeometry) { lua_pushboolean(state, false); return 1; }
         if (std::ranges::none_of(g_explicitWindows, [&window](const auto& queued) { return queued.window.lock() == window; }))
             g_explicitWindows.push_back({window, window->m_monitor});
         if (!g_explicitSequence)
-            g_explicitSequence = EventLoop::mgr()->doLater([] {
+            g_explicitSequence = g_pEventLoopManager->doLater([] {
                 g_explicitSequence = 0;
                 auto queued = std::move(g_explicitWindows);
                 g_explicitWindows.clear();
@@ -503,8 +505,8 @@ namespace {
         return 1;
     }
     void cleanup() {
-        if (g_syncSequence && EventLoop::mgr()) EventLoop::mgr()->removeDoLater(g_syncSequence);
-        if (g_explicitSequence && EventLoop::mgr()) EventLoop::mgr()->removeDoLater(g_explicitSequence);
+        if (g_syncSequence && g_pEventLoopManager) g_pEventLoopManager->removeDoLater(g_syncSequence);
+        if (g_explicitSequence && g_pEventLoopManager) g_pEventLoopManager->removeDoLater(g_explicitSequence);
         g_syncSequence = g_explicitSequence = 0;
         g_openListener.reset(); g_closeListener.reset(); g_moveListener.reset(); g_buttonListener.reset(); g_keyListener.reset();
         if (g_recheckHook) { g_recheckHook->unhook(); g_recheckHook = nullptr; g_recheckRules = nullptr; }
@@ -516,6 +518,10 @@ namespace {
         if (!g_writer.drain(error)) warning(error.c_str());
         g_writer.stop();
         g_effectsRegistered = false;
+        for (auto& id : g_effectIds) {
+            if (id) Desktop::Rule::windowEffects()->unregisterEffect(id);
+            id = 0;
+        }
         g_invalidPolicies.clear();
         g_records.clear(); g_path.clear();
     }
@@ -535,12 +541,8 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
         throw std::runtime_error("persistent-position: Lua registration failed");
     }
     for (size_t i = 0; i < EFFECTS.size(); ++i) {
-        SP<Config::Values::IValue> value;
-        if (i < FIRST_BOOLEAN_EFFECT)
-            value = makeShared<Config::Values::CStringValue>(EFFECTS[i].data(), "Persistent window placement", "");
-        else
-            value = makeShared<Config::Values::CBoolValue>(EFFECTS[i].data(), "Persistent window placement", false);
-        const auto id = HyprlandAPI::addWindowEffect(handle, std::string(EFFECTS[i]), std::move(value));
+        auto effects = Desktop::Rule::windowEffects();
+        const auto id = effects->get(EFFECTS[i]) ? 0 : effects->registerEffect(std::string(EFFECTS[i]));
         if (!id) {
             cleanup();
             throw std::runtime_error(std::format("persistent-position: failed to register native effect {}", EFFECTS[i]));
@@ -578,8 +580,8 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
         if (g_dirty) queueSave();
     });
     g_moveListener = Event::bus()->m_events.input.mouse.move.listen([](const auto&, auto&) {
-        if (Layout::mgr() && Layout::mgr()->dragController()) {
-            const auto target = Layout::mgr()->dragController()->target();
+        if (g_layoutManager && g_layoutManager->dragController()) {
+            const auto target = g_layoutManager->dragController()->target();
             if (target && target->window() && target->window() != g_suppressedDrag.lock()) {
                 if (g_drag.lock() != target->window()) {
                     g_drag = target->window();

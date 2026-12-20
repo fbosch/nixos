@@ -3,12 +3,12 @@
 #include <hyprland/src/desktop/state/ViewState.hpp>
 #include <hyprland/src/desktop/view/window/Window.hpp>
 #include <hyprland/src/event/EventBus.hpp>
-#include <hyprland/src/input/InputManager.hpp>
+#include <hyprland/src/managers/input/InputManager.hpp>
 #include <hyprland/src/workspace/HLWorkspace.hpp>
 #include <hyprland/src/ipc/s2/S2.hpp>
 #include <hyprland/src/layout/LayoutManager.hpp>
 #include <hyprland/src/layout/target/Target.hpp>
-#include <hyprland/src/eventLoop/EventLoopManager.hpp>
+#include <hyprland/src/managers/eventLoop/EventLoopManager.hpp>
 #include <hyprland/src/output/Monitor.hpp>
 #include <hyprland/src/plugins/PluginAPI.hpp>
 
@@ -94,12 +94,12 @@ namespace {
     }
 
     int captureAtCursor(lua_State* state) {
-        if (!Input::mgr()) {
+        if (!g_pInputManager) {
             lua_pushnil(state);
             return 1;
         }
         const auto window = Desktop::viewState()->hitTest().windowAt(
-            Input::mgr()->getMouseCoordsInternal(),
+            g_pInputManager->getMouseCoordsInternal(),
             Desktop::View::RESERVED_EXTENTS | Desktop::View::INPUT_EXTENTS | Desktop::View::ALLOW_FLOATING);
         pushCapturedTarget(state, window);
         return window && Desktop::View::validMapped(window) && !g_targetEpoch.empty() ? 2 : 1;
@@ -166,8 +166,8 @@ namespace {
     }
 
     void cancelPendingDelivery() {
-        if (g_deliverySequence && EventLoop::mgr())
-            EventLoop::mgr()->removeDoLater(g_deliverySequence);
+        if (g_deliverySequence && g_pEventLoopManager)
+            g_pEventLoopManager->removeDoLater(g_deliverySequence);
         g_deliverySequence = 0;
     }
 
@@ -202,17 +202,17 @@ namespace {
     }
 
     void schedulePendingDelivery() {
-        if (g_deliverySequence || !EventLoop::mgr())
+        if (g_deliverySequence || !g_pEventLoopManager)
             return;
 
-        g_deliverySequence = EventLoop::mgr()->doLater([] { deliverPendingUpdate(); });
+        g_deliverySequence = g_pEventLoopManager->doLater([] { deliverPendingUpdate(); });
     }
 
     bool captureActiveInteraction() {
-        if (!g_handle || !Layout::mgr())
+        if (!g_handle || !g_layoutManager)
             return false;
 
-        const auto& controller = Layout::mgr()->dragController();
+        const auto& controller = g_layoutManager->dragController();
         if (!controller)
             return false;
 
@@ -288,8 +288,8 @@ namespace {
             return;
 
         g_droppedEvent->emit({window, workspace, interaction.releasePosition->x, interaction.releasePosition->y});
-        if (const auto monitor = workspace->m_monitor.lock(); monitor && Layout::mgr())
-            Layout::mgr()->recalculateMonitor(monitor);
+        if (const auto monitor = workspace->m_monitor.lock(); monitor && g_layoutManager)
+            g_layoutManager->recalculateMonitor(monitor);
     }
 
     void emitFinished(SInteraction interaction) {
@@ -324,10 +324,10 @@ namespace {
     }
 
     void syncInteraction() {
-        if (!g_handle || !Layout::mgr())
+        if (!g_handle || !g_layoutManager)
             return;
 
-        const auto& controller = Layout::mgr()->dragController();
+        const auto& controller = g_layoutManager->dragController();
         if (!controller)
             return;
 
@@ -348,20 +348,20 @@ namespace {
         if (captureCurrent)
             syncInteraction();
         if (captureRelease && g_interaction)
-            g_interaction->releasePosition = Input::mgr()->getMouseCoordsInternal();
+            g_interaction->releasePosition = g_pInputManager->getMouseCoordsInternal();
 
-        if (g_syncSequence || !EventLoop::mgr())
+        if (g_syncSequence || !g_pEventLoopManager)
             return;
 
-        g_syncSequence = EventLoop::mgr()->doLater([] {
+        g_syncSequence = g_pEventLoopManager->doLater([] {
             g_syncSequence = 0;
             syncInteraction();
         });
     }
 
     void cleanupPluginState() {
-        if (g_syncSequence && EventLoop::mgr())
-            EventLoop::mgr()->removeDoLater(g_syncSequence);
+        if (g_syncSequence && g_pEventLoopManager)
+            g_pEventLoopManager->removeDoLater(g_syncSequence);
         g_syncSequence = 0;
         cancelPendingDelivery();
 
