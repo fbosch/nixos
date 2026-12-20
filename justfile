@@ -50,14 +50,14 @@ configure-hyprland-plugins:
 # Validate documented service ports against rvn-srv declarations
 [group('checks')]
 check-service-ports:
-    bash ./scripts/ci/check-service-ports.sh
+    nix build --no-link --no-write-lock-file --print-build-logs ".#checks.$(nix eval --impure --raw --expr builtins.currentSystem).service-ports"
 
 # Format all files
 [group('checks')]
 fmt:
     nix run .#fmt -- --no-cache
 
-# Run linter (statix, deadnix, treefmt, actionlint, shellcheck)
+# Run formatting, repository lint, and shell contract checks
 [group('checks')]
 lint:
     nix run .#lint

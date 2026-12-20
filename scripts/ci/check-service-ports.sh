@@ -2,18 +2,12 @@
 
 set -euo pipefail
 
-doc_path="docs/agents/service-ports.md"
+ports_json="${1:?expected evaluated exposed ports JSON path}"
+doc_path="${2:?expected service port documentation path}"
 host="rvn-srv"
 
-if ! command -v jq >/dev/null 2>&1; then
-  echo "jq is required to validate documented service ports"
-  exit 1
-fi
-
-mapfile -t declared_ports < <(
-  nix eval --no-write-lock-file --json ".#nixosConfigurations.${host}.config.services.exposedPorts" |
-    jq -r '[.[] | (.tcpPorts[]? | "\(.)/tcp"), (.udpPorts[]? | "\(.)/udp")] | unique | .[]'
-)
+declared_port_lines="$(jq -r '[.[] | (.tcpPorts[]? | "\(.)/tcp"), (.udpPorts[]? | "\(.)/udp")] | unique | .[]' "$ports_json")"
+mapfile -t declared_ports <<<"$declared_port_lines"
 
 backtick=$'\x60'
 mapfile -t documented_ports < <(

@@ -1,6 +1,6 @@
 { inputs, ... }:
 {
-  # git-hooks.nix is the canonical hook configuration for local checks and CI.
+  # git-hooks.nix runs on staged files locally and on the full tree as a flake check.
   imports = [
     inputs.pre-commit-hooks.flakeModule
     inputs.treefmt-nix.flakeModule
@@ -13,20 +13,48 @@
     , ...
     }:
     let
+      lintChecks =
+        let
+          runFixture = name: sourceDir: runtimeInputs:
+            pkgs.runCommand "check-${name}"
+              { nativeBuildInputs = runtimeInputs; }
+              ''
+                mkdir -p scripts/ci
+                cp -r ${sourceDir} scripts/${baseNameOf (toString sourceDir)}
+                # These fixtures write executable command stubs at runtime.
+                substitute ${../../scripts/ci + "/check-${name}.sh"} scripts/ci/check-${name}.sh \
+                  --replace-quiet '#!/usr/bin/env bash' '#!${pkgs.bash}/bin/bash'
+                bash scripts/ci/check-${name}.sh
+                touch "$out"
+              '';
+
+          exposedPorts = pkgs.writeText "rvn-srv-exposed-ports.json" (
+            builtins.toJSON inputs.self.nixosConfigurations.rvn-srv.config.services.exposedPorts
+          );
+        in
+        {
+          service-ports = pkgs.runCommand "check-service-ports" { nativeBuildInputs = [ pkgs.jq ]; } ''
+            bash ${../../scripts/ci/check-service-ports.sh} \
+              ${exposedPorts} ${../../docs/agents/service-ports.md}
+            touch "$out"
+          '';
+
+          bootstrap-machine = runFixture "bootstrap-machine" ../../scripts/bootstrap [ pkgs.nix ];
+          bootstrap-install = runFixture "bootstrap-install" ../../scripts/bootstrap [ pkgs.git ];
+          encrypted-install = runFixture "encrypted-install" ../../scripts/bootstrap [ ];
+          local-host-recovery = runFixture "local-host-recovery" ../../scripts/recovery [ ];
+        };
+
       lintScript = pkgs.writeShellApplication {
         name = "lint";
-        runtimeEnv.LINT_NIX_SYSTEM = pkgs.stdenv.hostPlatform.system;
-        runtimeInputs = with pkgs; [
-          statix
-          deadnix
-          actionlint
-          shellcheck
-          fish
-          gum
-          jq
-          nix
-        ];
-        text = builtins.readFile ../../scripts/dev/lint.sh;
+        runtimeInputs = [ pkgs.nix ];
+        text = ''
+          exec nix build --no-link --no-write-lock-file --print-build-logs --keep-going \
+            ${lib.escapeShellArgs (map
+              (name: ".#checks.${pkgs.stdenv.hostPlatform.system}.${name}")
+              ([ "treefmt" "pre-commit" ] ++ builtins.attrNames lintChecks)
+            )}
+        '';
       };
 
       gitHookRunner = pkgs.writeShellApplication {
@@ -93,7 +121,7 @@
       };
     in
     {
-      # Configure pre-commit hooks
+      checks = lintChecks;
       pre-commit = {
         check.enable = true;
         settings = {
@@ -165,7 +193,7 @@
         lint = {
           type = "app";
           program = "${lintScript}/bin/lint";
-          meta.description = "Run treefmt, statix, deadnix, actionlint, and shellcheck";
+          meta.description = "Run formatting, repository lint, and shell contract checks";
         };
         fmt = {
           type = "app";
