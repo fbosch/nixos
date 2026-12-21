@@ -23,7 +23,7 @@
     # Bonded network topology:
     #
     #   enp2s0 ─┐
-    #           ├──> bond0 (balance-xor, layer3+4 hash)
+    #           ├──> bond0 (802.3ad LACP, layer3+4 hash)
     #   enp3s0 ─┘           │
     #                       ├──> 192.168.1.46/24
     #                       ├──> gateway 192.168.1.1
@@ -39,7 +39,8 @@
           Name = "bond0";
         };
         bondConfig = {
-          Mode = "balance-xor";
+          Mode = "802.3ad";
+          LACPTransmitRate = "fast";
           TransmitHashPolicy = "layer3+4";
           MIIMonitorSec = "100ms";
         };
