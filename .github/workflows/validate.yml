@@ -96,7 +96,8 @@ jobs:
           nix build ".#nixosConfigurations.${{ matrix.host }}.config.system.build.toplevel" --no-link --print-build-logs
 
   eval-darwin:
-    runs-on: ubuntu-latest
+    # Evaluating Pi builds its patched source for the target platform.
+    runs-on: macos-15
     timeout-minutes: 20
     needs: [flake-check, discover-hosts]
     if: needs.discover-hosts.outputs.has-darwin == 'true'
