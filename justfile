@@ -66,6 +66,57 @@ fmt:
 lint:
     nix run .#lint
 
+# Ensure one configured NAS share is mounted on this client
+[group('network')]
+ensure-nas-mount $share:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ ! $share =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]]; then
+        printf 'Expected a NAS share name, not a path: %s\n' "$share" >&2
+        exit 1
+    fi
+    mountpoint="/mnt/nas/$share"
+    unit=$(systemd-escape --path --suffix=mount "$mountpoint")
+    properties=$(systemctl show --property=LoadState,Where,What,Type "$unit")
+    load_state= where= source= type=
+    while IFS='=' read -r key value; do
+        case "$key" in
+            LoadState) load_state=$value ;;
+            Where) where=$value ;;
+            What) source=$value ;;
+            Type) type=$value ;;
+        esac
+    done <<< "$properties"
+    if [[ $load_state != loaded || $where != "$mountpoint" || -z $source || ! $type =~ ^(cifs|nfs|nfs4)$ ]]; then
+        printf 'No configured SMB or NFS mount for %s\n' "$mountpoint" >&2
+        exit 1
+    fi
+
+    current_mount() {
+        findmnt --mountpoint "$mountpoint" --nocanonicalize --uniq --raw --noheadings --output SOURCE,FSTYPE
+    }
+    expected_mount() {
+        [[ $1 == "$source $type" || ( $type == nfs && $1 == "$source nfs4" ) ]]
+    }
+
+    mounted=$(current_mount) || mounted=
+    if ! expected_mount "$mounted"; then
+        if [[ -n $mounted && $mounted != *' autofs' ]]; then
+            printf 'Unexpected mount at %s: %s\n' "$mountpoint" "$mounted" >&2
+            exit 1
+        fi
+        if systemctl is-failed --quiet "$unit"; then
+            sudo systemctl reset-failed "$unit"
+        fi
+        sudo systemctl start "$unit"
+        mounted=$(current_mount) || mounted=
+        if ! expected_mount "$mounted"; then
+            printf 'Expected %s (%s) at %s, found: %s\n' "$source" "$type" "$mountpoint" "${mounted:-nothing}" >&2
+            exit 1
+        fi
+    fi
+    printf '%s mounted at %s\n' "$source" "$mountpoint"
+
 # Collect read-only Atticd and SQLite lock diagnostics from rvn-srv's repository clone
 [group('diagnostics')]
 atticd-diagnose $host='srv':
