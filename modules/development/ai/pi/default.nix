@@ -396,10 +396,18 @@ in
           }
         ];
         nix-unit.tests.piIpc = {
-          testDefaultLauncherUsesRestrictedIpc = {
-            expr = launcher.outPath;
-            expected = (mkLauncher pkgs (mkPi pkgs) { ipcRestricted = true; }).outPath;
-          };
+          testDefaultLauncherUsesRestrictedIpc =
+            let
+              rawPi = pkgs.writeShellScriptBin "pi" "exit 1";
+              launcherPath = args: (mkLauncher pkgs rawPi args).outPath;
+            in
+            {
+              expr = {
+                matchesRestricted = launcherPath { } == launcherPath { ipcRestricted = true; };
+                matchesOrdinary = launcherPath { } == launcherPath { ipcRestricted = false; };
+              };
+              expected = { matchesRestricted = true; matchesOrdinary = false; };
+            };
           testOrdinaryFsmonitorUsesExistingDarwinEndpoints = {
             expr = config.pi.sandbox.ipc.registry.profiles.ordinary."git-fsmonitor";
             expected = { access = "connect-existing"; platforms = [ "darwin" ]; };
