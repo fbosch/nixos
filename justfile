@@ -52,6 +52,10 @@ configure-hyprland-plugins:
 check-service-ports:
     nix build --no-link --no-write-lock-file --print-build-logs ".#checks.$(nix eval --impure --raw --expr builtins.currentSystem).service-ports"
 
+# Regenerate the documented rvn-srv service ports
+[group('checks')]
+update-service-ports:
+    nix run --no-write-lock-file .#update-service-ports
 # Format all files
 [group('checks')]
 fmt:

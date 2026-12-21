@@ -3,14 +3,18 @@ name: Validate
 on:
   push:
     branches: [main, master]
-    paths-ignore:
-      - "**/*.md"
-      - "docs/**"
+    paths:
+      - "**"
+      - "!**/*.md"
+      - "!docs/**"
+      - "docs/agents/service-ports.md"
   pull_request:
     branches: [main, master]
-    paths-ignore:
-      - "**/*.md"
-      - "docs/**"
+    paths:
+      - "**"
+      - "!**/*.md"
+      - "!docs/**"
+      - "docs/agents/service-ports.md"
 
 permissions:
   contents: read

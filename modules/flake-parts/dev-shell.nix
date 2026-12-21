@@ -13,6 +13,42 @@
     , ...
     }:
     let
+      servicePortsDoc = ../../docs/agents/service-ports.md;
+      generatedServicePortsDoc =
+        let
+          start = "<!-- BEGIN GENERATED SERVICE PORTS -->";
+          end = "<!-- END GENERATED SERVICE PORTS -->";
+          beforeTable = lib.splitString start (builtins.readFile servicePortsDoc);
+          afterTable = lib.splitString end (lib.last beforeTable);
+          entries = inputs.self.nixosConfigurations.rvn-srv.config.services.exposedPorts;
+          formatPorts = protocol: ports:
+            map (port: "`${toString port}/${protocol}`") (lib.sort (a: b: a < b) ports);
+          rows = lib.sort builtins.lessThan (map
+            (entry:
+              let
+                service = lib.escape [ "|" ] entry.service;
+                ports = formatPorts "tcp" entry.tcpPorts ++ formatPorts "udp" entry.udpPorts;
+              in
+              "| `${service}` | ${lib.concatStringsSep ", " ports} |")
+            entries);
+          table = lib.concatLines ([ "| Service | Ports |" "| --- | --- |" ] ++ rows);
+        in
+        if builtins.length beforeTable != 2 || builtins.length afterTable != 2 || lib.hasInfix end (lib.head beforeTable) then
+          throw "docs/agents/service-ports.md must contain one pair of generated table markers in order"
+        else
+          pkgs.writeText "service-ports.md" "${lib.head beforeTable}${start}\n${table}${end}${lib.last afterTable}";
+
+      updateServicePorts = pkgs.writeShellApplication {
+        name = "update-service-ports";
+        text = ''
+          doc=docs/agents/service-ports.md
+          if [[ ! -f "$doc" ]]; then
+            echo "Run update-service-ports from the repository root." >&2
+            exit 1
+          fi
+          cat ${generatedServicePortsDoc} > "$doc"
+        '';
+      };
       lintChecks =
         let
           runFixture = name: sourceDir: runtimeInputs:
@@ -28,14 +64,14 @@
                 touch "$out"
               '';
 
-          exposedPorts = pkgs.writeText "rvn-srv-exposed-ports.json" (
-            builtins.toJSON inputs.self.nixosConfigurations.rvn-srv.config.services.exposedPorts
-          );
         in
         {
-          service-ports = pkgs.runCommand "check-service-ports" { nativeBuildInputs = [ pkgs.jq ]; } ''
-            bash ${../../scripts/ci/check-service-ports.sh} \
-              ${exposedPorts} ${../../docs/agents/service-ports.md}
+          service-ports = pkgs.runCommand "check-service-ports" { } ''
+            diff -u --label docs/agents/service-ports.md --label generated \
+              ${servicePortsDoc} ${generatedServicePortsDoc} || {
+                echo "Run 'just update-service-ports' to regenerate the table." >&2
+                exit 1
+              }
             touch "$out"
           '';
 
@@ -199,6 +235,11 @@
           type = "app";
           program = "${config.treefmt.build.wrapper}/bin/treefmt";
           meta.description = "Format files via treefmt";
+        };
+        update-service-ports = {
+          type = "app";
+          program = lib.getExe updateServicePorts;
+          meta.description = "Regenerate the rvn-srv service port table";
         };
         install = {
           type = "app";
