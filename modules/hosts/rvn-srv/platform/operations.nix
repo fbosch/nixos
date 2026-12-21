@@ -25,16 +25,6 @@
             }
           ];
         };
-
-        glances = {
-          tier = lib.mkDefault "background";
-          units = [
-            {
-              name = "glances.service";
-              provider = "nixos";
-            }
-          ];
-        };
       };
 
       pihole-container = {
@@ -66,16 +56,6 @@
       uptime-kuma = {
         enable = true;
         settings.HOST = "0.0.0.0";
-      };
-
-      glances = {
-        enable = true;
-        openFirewall = true;
-        extraArgs = [
-          "-w"
-          "-C"
-          "/etc/glances/glances.conf"
-        ];
       };
 
       speedtest-tracker = {
@@ -122,22 +102,8 @@
         service = "uptime-kuma";
         tcpPorts = [ 3001 ];
       }
-      {
-        service = "glances";
-        tcpPorts = [ 61208 ];
-      }
     ];
 
     networking.firewall.allowedTCPPorts = [ 3001 ];
-
-    systemd.services.glances = {
-      unitConfig.RequiresMountsFor = [ "/mnt/nas/LaCie" ];
-      serviceConfig.BindReadOnlyPaths = [ "/mnt/nas/LaCie:/mnt/LaCie" ];
-    };
-
-    environment.etc."glances/glances.conf".text = ''
-      [fs]
-      allow=cifs
-    '';
   };
 }

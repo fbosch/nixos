@@ -6,33 +6,35 @@ A listed port is not necessarily reachable from the LAN.
 ## Port map
 
 <!-- BEGIN GENERATED SERVICE PORTS -->
-| Service | Ports |
-| --- | --- |
-| `atticd` | `8081/tcp` |
-| `atuin` | `8086/tcp` |
-| `dozzle` | `8090/tcp` |
-| `flaresolverr-container` | `8191/tcp` |
-| `freshrss` | `8084/tcp` |
-| `glance-container` | `8080/tcp`, `8083/tcp` |
-| `glance-shared-todo` | `8091/tcp`, `8092/tcp` |
-| `glances` | `61208/tcp` |
-| `gluetun-container` | `8000/tcp`, `8889/tcp` |
-| `helium-services-container` | `8100/tcp` |
-| `home-assistant` | `8123/tcp` |
-| `linkwarden-container` | `3100/tcp` |
-| `onwatch-container` | `9211/tcp` |
-| `pihole-container` | `53/tcp`, `8082/tcp`, `53/udp` |
-| `plex-nginx` | `32402/tcp` |
-| `plex-prefetch` | `32403/tcp` |
-| `priceghost-container` | `8089/tcp` |
-| `prowlarr` | `9696/tcp` |
-| `rdtclient` | `6500/tcp` |
-| `rsshub-container` | `1200/tcp` |
-| `speedtest-tracker` | `8085/tcp` |
-| `tailscale-relay` | `40000/udp` |
-| `termix-container` | `7310/tcp` |
-| `tinyproxy` | `8888/tcp` |
-| `uptime-kuma` | `3001/tcp` |
+
+| Service                     | Ports                          |
+| --------------------------- | ------------------------------ |
+| `atticd`                    | `8081/tcp`                     |
+| `atuin`                     | `8086/tcp`                     |
+| `dozzle`                    | `8090/tcp`                     |
+| `flaresolverr-container`    | `8191/tcp`                     |
+| `freshrss`                  | `8084/tcp`                     |
+| `glance-container`          | `8080/tcp`, `8083/tcp`         |
+| `glance-shared-todo`        | `8091/tcp`, `8092/tcp`         |
+| `glances`                   | `61208/tcp`                    |
+| `gluetun-container`         | `8000/tcp`, `8889/tcp`         |
+| `helium-services-container` | `8100/tcp`                     |
+| `home-assistant`            | `8123/tcp`                     |
+| `linkwarden-container`      | `3100/tcp`                     |
+| `onwatch-container`         | `9211/tcp`                     |
+| `pihole-container`          | `53/tcp`, `8082/tcp`, `53/udp` |
+| `plex-nginx`                | `32402/tcp`                    |
+| `plex-prefetch`             | `32403/tcp`                    |
+| `priceghost-container`      | `8089/tcp`                     |
+| `prowlarr`                  | `9696/tcp`                     |
+| `rdtclient`                 | `6500/tcp`                     |
+| `rsshub-container`          | `1200/tcp`                     |
+| `speedtest-tracker`         | `8085/tcp`                     |
+| `tailscale-relay`           | `40000/udp`                    |
+| `termix-container`          | `7310/tcp`                     |
+| `tinyproxy`                 | `8888/tcp`                     |
+| `uptime-kuma`               | `3001/tcp`                     |
+
 <!-- END GENERATED SERVICE PORTS -->
 
 ## Routing notes

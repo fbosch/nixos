@@ -79,7 +79,6 @@
               "pi_hole"
               "synology_dsm"
               "roomba"
-              "glances"
               "withings"
               "icloud"
             ];
