@@ -3,7 +3,7 @@
 #include <hyprland/src/desktop/state/FocusState.hpp>
 #include <hyprland/src/desktop/view/window/Window.hpp>
 #include <hyprland/src/event/EventBus.hpp>
-#include <hyprland/src/plugins/PluginAPI.hpp>
+#include "../common/plugin_api.hpp"
 #include <hyprland/src/render/Renderer.hpp>
 
 #include "focus_animation_geometry.h"
@@ -118,13 +118,13 @@ namespace {
         if (!geometry.hasInactiveVariable())
             return;
 
-        if (Render::renderer())
-            Render::renderer()->damageWindow(window, true);
+        if (g_pHyprRenderer)
+            g_pHyprRenderer->damageWindow(window, true);
 
         geometry.restoreInactive();
 
-        if (Render::renderer())
-            Render::renderer()->damageWindow(window, true);
+        if (g_pHyprRenderer)
+            g_pHyprRenderer->damageWindow(window, true);
     }
 
     void finishAnimation(WP<Hyprutils::Animation::CBaseAnimatedVariable>) {
@@ -263,6 +263,7 @@ extern "C" __attribute__((visibility("default"))) std::string PLUGIN_API_VERSION
 }
 
 extern "C" __attribute__((visibility("default"))) PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
+    plugin_api::requireMatchingBuild("focus-animation");
     CPluginInitializationGuard cleanup;
 
     if (!prepareAnimationLeaf())

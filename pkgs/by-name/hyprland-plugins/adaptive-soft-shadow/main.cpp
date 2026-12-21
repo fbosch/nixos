@@ -13,7 +13,7 @@
 #include <hyprland/src/desktop/view/window/Window.hpp>
 #include <hyprland/src/desktop/view/window/WindowPresentation.hpp>
 #include <hyprland/src/event/EventBus.hpp>
-#include <hyprland/src/plugins/PluginAPI.hpp>
+#include "../common/plugin_api.hpp"
 #include <hyprland/src/render/Framebuffer.hpp>
 #include <hyprland/src/render/OpenGL.hpp>
 #include <hyprland/src/render/Renderer.hpp>
@@ -30,7 +30,6 @@
 #include <expected>
 #include <numbers>
 #include <optional>
-#include <ranges>
 #include <stdexcept>
 #include <string_view>
 #include <vector>
@@ -323,7 +322,7 @@ void main() {
             return g_advancedBlendSupported;
 
         g_capabilitiesChecked = true;
-        if (!Render::GL::gl() || !hasExtension("GL_KHR_blend_equation_advanced") || !hasExtension("GL_KHR_blend_equation_advanced_coherent") ||
+        if (!Render::GL::g_pHyprOpenGL || !hasExtension("GL_KHR_blend_equation_advanced") || !hasExtension("GL_KHR_blend_equation_advanced_coherent") ||
             glIsEnabled(GL_BLEND_ADVANCED_COHERENT_KHR) != GL_TRUE) {
             HyprlandAPI::addNotification(g_handle, "adaptive-soft-shadow: advanced blending unavailable; using neutral shadows", CHyprColor{1.F, 0.7F, 0.2F, 1.F}, 5000.F);
             return false;
@@ -343,7 +342,7 @@ void main() {
     struct SAdaptiveShadowRenderData {
         bool               valid = false;
         CBox               fullBox;
-        Math::SCornerRadii rounding;
+        float              rounding;
         float              roundingPower = 2.F;
         int                range         = 0;
     };
@@ -424,7 +423,7 @@ void main() {
 
             m_lastWindowPos          = window->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
             m_lastWindowSize         = window->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
-            m_lastWindowBoxWithDecos = Render::decorationPositioner()->getBoxWithIncludedDecos(window);
+            m_lastWindowBoxWithDecos = g_pDecorationPositioner->getBoxWithIncludedDecos(window);
 
             const auto range  = shadowRange();
             const auto offset = shadowOffset();
@@ -436,11 +435,11 @@ void main() {
 
         void damageLastShadow() {
             if (!m_lastShadowRegion.empty())
-                Render::renderer()->damageRegion(m_lastShadowRegion);
+                g_pHyprRenderer->damageRegion(m_lastShadowRegion);
         }
 
         void damageEntire() override {
-            if (!Render::renderer())
+            if (!g_pHyprRenderer)
                 return;
 
             damageLastShadow();
@@ -463,11 +462,11 @@ void main() {
 
             CRegion shadowRegion(shadowBox);
             for (const auto& monitor : State::monitorState()->monitors()) {
-                if (!Render::renderer()->shouldRenderWindow(window, monitor))
+                if (!g_pHyprRenderer->shouldRenderWindow(window, monitor))
                     shadowRegion.subtract(CRegion({monitor->m_position, monitor->m_size}));
             }
             m_lastShadowRegion = shadowRegion;
-            Render::renderer()->damageRegion(shadowRegion);
+            g_pHyprRenderer->damageRegion(shadowRegion);
         }
 
         eDecorationLayer getDecorationLayer() override {
@@ -509,7 +508,7 @@ void main() {
             const auto previousWindow = ctx.m_data.currentWindow;
             const Hyprutils::Utils::CScopeGuard restoreWindow{[&ctx, previousWindow] { ctx.m_data.currentWindow = previousWindow; }};
             ctx.m_data.currentWindow = m_window;
-            Render::renderer()->disableScissor();
+            g_pHyprRenderer->disableScissor();
 
             if (canUseAdvancedBlend(ctx))
                 renderAdvancedBlend(ctx, data, window, shadowStrength, alpha, presentation);
@@ -517,7 +516,7 @@ void main() {
                 renderFallback(ctx, data, shadowStrength, alpha, presentation);
 
             if (m_extents != m_reportedExtents)
-                Render::decorationPositioner()->repositionDeco(this);
+                g_pDecorationPositioner->repositionDeco(this);
         }
 
       private:
@@ -595,7 +594,7 @@ void main() {
             const auto roundingBase = window->presentation().rounding();
             const auto roundingPower = window->presentation().roundingPower();
             const auto correctionOffset = borderSize * (std::sqrt(2.0) - 1.0) * std::max(2.0 - roundingPower, 0.0);
-            const auto rounding = roundingBase.expanded(static_cast<float>(borderSize - correctionOffset));
+            const auto rounding = roundingBase > 0.F ? std::max(0.F, roundingBase + static_cast<float>(borderSize - correctionOffset)) : 0.F;
             const auto& workspaceOffset = presentation.workspaceOffset;
             const auto range = shadowRange();
 
@@ -641,7 +640,7 @@ void main() {
             const auto colorCount = std::min(color.m_colors.size(), MAXIMUM_GRADIENT_COLORS);
             std::vector<CHyprColor> colors{color.m_colors.begin(), color.m_colors.begin() + colorCount};
             const Config::CGradientValueData boundedColor{std::move(colors), normalizedGradientAngle(color.m_angle)};
-            Render::renderer()->drawShadow(ctx, data.fullBox, data.rounding, data.roundingPower, data.range, boundedColor, shadowStrength * alpha, presentation);
+            g_pHyprRenderer->drawShadow(ctx, data.fullBox, static_cast<int>(data.rounding), data.roundingPower, data.range, boundedColor, shadowStrength * alpha, presentation);
         }
 
         void renderAdvancedBlend(Render::CRenderContext& ctx, const SAdaptiveShadowRenderData& data, PHLWINDOW window, float shadowStrength, float alpha, const Render::SWindowRenderPresentation& presentation) {
@@ -649,17 +648,17 @@ void main() {
             auto& renderData = ctx.m_data;
             renderData.renderModif.applyToBox(box);
 
-            const auto matrix = Render::renderer()->projectBoxToTarget(ctx, box);
-            Render::GL::gl()->blend(true);
-            const auto shader = Render::GL::gl()->useShader(g_advancedBlendShader);
+            const auto matrix = g_pHyprRenderer->projectBoxToTarget(ctx, box);
+            Render::GL::g_pHyprOpenGL->blend(true);
+            const auto shader = Render::GL::g_pHyprOpenGL->useShader(g_advancedBlendShader);
             shader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_TRUE, matrix.getMatrix());
             const Vector2D shadowTopLeft{data.range, data.range};
             const Vector2D shadowBottomRight{box.width - data.range, box.height - data.range};
-            const auto rounding = data.rounding.clamped(shadowBottomRight - shadowTopLeft);
+            const auto rounding = std::clamp<double>(data.rounding, 0, std::max(0.0, std::min(shadowBottomRight.x - shadowTopLeft.x, shadowBottomRight.y - shadowTopLeft.y) / 2));
             shader->setUniformFloat2(SHADER_TOP_LEFT, shadowTopLeft.x, shadowTopLeft.y);
             shader->setUniformFloat2(SHADER_BOTTOM_RIGHT, shadowBottomRight.x, shadowBottomRight.y);
             shader->setUniformFloat2(SHADER_FULL_SIZE, box.width, box.height);
-            shader->setUniformFloat4(SHADER_RADIUS, rounding.topLeft, rounding.topRight, rounding.bottomRight, rounding.bottomLeft);
+            shader->setUniformFloat4(SHADER_RADIUS, rounding, rounding, rounding, rounding);
             shader->setUniformFloat(SHADER_ROUNDING_POWER, data.roundingPower);
             shader->setUniformFloat(SHADER_RANGE, data.range);
             shader->setUniformFloat(SHADER_SHADOW_POWER, renderPower());
@@ -690,15 +689,13 @@ void main() {
 
                     const auto cutoutTopLeft = scaledWindowBox.pos() - box.pos();
                     const auto cutoutBottomRight = cutoutTopLeft + scaledWindowBox.size();
-                    const auto scaledRadii = window->presentation().rounding() * renderData.pMonitor->m_scale * renderData.renderModif.combinedScale();
-                    const auto cutoutRadii = Math::SCornerRadii{std::round(scaledRadii.topLeft), std::round(scaledRadii.topRight),
-                                                               std::round(scaledRadii.bottomRight), std::round(scaledRadii.bottomLeft)}
-                                                 .clamped(scaledWindowBox.size());
+                    const auto scaledRadius = window->presentation().rounding() * renderData.pMonitor->m_scale * renderData.renderModif.combinedScale();
+                    const auto cutoutRadius = std::clamp<double>(std::round(scaledRadius), 0, std::max(0.0, std::min(scaledWindowBox.width, scaledWindowBox.height) / 2));
 
                     shader->setUniformFloat2(SHADER_WINDOW_TOP_LEFT, cutoutTopLeft.x, cutoutTopLeft.y);
                     shader->setUniformFloat2(SHADER_WINDOW_BOTTOM_RIGHT, cutoutBottomRight.x, cutoutBottomRight.y);
-                    shader->setUniformFloat4(SHADER_THICK, cutoutRadii.topLeft, cutoutRadii.topRight, cutoutRadii.bottomRight, cutoutRadii.bottomLeft);
-                    drawRegion.subtract(scaledWindowBox.copy().expand(-std::ceil(cutoutRadii.max())));
+                    shader->setUniformFloat4(SHADER_THICK, cutoutRadius, cutoutRadius, cutoutRadius, cutoutRadius);
+                    drawRegion.subtract(scaledWindowBox.copy().expand(-std::ceil(cutoutRadius)));
                 }
             }
 
@@ -710,7 +707,7 @@ void main() {
             const auto equation = blendEquation();
             glBlendEquation(isSolidBlack(color) && sourceOverEquivalentForSolidBlack(equation) ? GL_FUNC_ADD : equation);
             drawRegion.forEachRect([&ctx](const auto& rect) {
-                Render::GL::gl()->scissor(ctx, &rect, ctx.m_data.transformDamage);
+                Render::GL::g_pHyprOpenGL->scissor(ctx, &rect, ctx.m_data.transformDamage);
                 glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
             });
         }
@@ -750,6 +747,7 @@ extern "C" __attribute__((visibility("default"))) std::string PLUGIN_API_VERSION
 }
 
 extern "C" __attribute__((visibility("default"))) PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
+    plugin_api::requireMatchingBuild("adaptive-soft-shadow");
     g_handle = handle;
     g_enabled = makeShared<Config::Values::CBoolValue>("plugin:adaptive_soft_shadow:enabled", "Draw backdrop-adaptive window shadows", true,
                                                        Config::Values::SBoolValueOptions{.refresh = Config::Supplementary::REFRESH_WINDOW_STATES});
@@ -807,10 +805,10 @@ extern "C" __attribute__((visibility("default"))) PLUGIN_DESCRIPTION_INFO PLUGIN
 extern "C" __attribute__((visibility("default"))) void PLUGIN_EXIT() {
     g_windowOpenListener.reset();
     // Transformed windows can retain plugin elements in nested passes that removeAllOfType cannot reach.
-    if (Render::renderer())
-        IHyprRenderer::currentPass(Render::renderer()->context()).clear();
-    if (g_advancedBlendShader && Render::GL::gl())
-        Render::GL::gl()->makeEGLCurrent();
+    if (g_pHyprRenderer)
+        IHyprRenderer::currentPass(g_pHyprRenderer->context()).clear();
+    if (g_advancedBlendShader && Render::GL::g_pHyprOpenGL)
+        Render::GL::g_pHyprOpenGL->makeEGLCurrent();
     g_advancedBlendShader.reset();
     g_handle = nullptr;
 }

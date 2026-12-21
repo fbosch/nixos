@@ -190,11 +190,11 @@ test("missing paired repositories do not prevent unrelated launches", () => {
   assertReadOnly(f.args(), [f.vault]);
 });
 
-test("nonexistent homes do not prevent unrelated launches", t => {
+test("a missing approval store does not grant external references", t => {
   const f = fixture();
+  rmSync(referenceApprovalStore(f.home));
   t.mock.method(console, "warn", () => {});
-  const args = launchArguments(f.project, f.agent, join(f.root, "missing-home"), { TMPDIR: f.temporary, XDG_RUNTIME_DIR: f.runtime }, profile, process.execPath, envBinary);
-  // A missing home has no host approval store, so the external vault stays ungranted.
+  const args = f.args();
   for (const flag of ["--read", "--allow"]) assert.ok(!paths(args, flag).includes(f.vault), flag);
 });
 

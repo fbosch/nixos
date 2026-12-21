@@ -10,7 +10,7 @@ if [ -z "${GITHUB_OUTPUT:-}" ]; then
 fi
 
 nixos_hosts="$(nix eval --json --apply 'x: builtins.attrNames x' .#nixosConfigurations)"
-darwin_hosts="$(nix eval --json --apply 'x: builtins.attrNames x' .#darwinConfigurations 2>/dev/null || echo '[]')"
+darwin_hosts="$(nix eval --json --apply 'x: builtins.attrNames x' .#darwinConfigurations)"
 
 json_array() {
   jq -cn '$ARGS.positional' --args "$@"

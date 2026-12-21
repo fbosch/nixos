@@ -83,7 +83,7 @@ preset_gpg_passphrase_for_sops() {
   if [ "$preset_failed" = "false" ] &&
     printf "SOPS GPG passphrase check" |
     gpg --batch --yes --quiet --trust-model always --recipient "$gpg_key_id" --encrypt 2>/dev/null |
-      gpg --batch --yes --quiet --pinentry-mode error --decrypt >/dev/null 2>&1; then
+    gpg --batch --yes --quiet --pinentry-mode error --decrypt >/dev/null 2>&1; then
     printf "GPG key passphrase cached for SOPS.\n"
     return
   fi

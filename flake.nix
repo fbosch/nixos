@@ -74,7 +74,7 @@
 
     # Hyprland desktop environment (modules/desktop/hyprland.nix)
     hyprland = {
-      url = "github:hyprwm/Hyprland";
+      url = "github:hyprwm/Hyprland/v0.57.2";
       inputs.systems.follows = "dedupe_systems";
     };
     # split-monitor-workspaces = {

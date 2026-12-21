@@ -4,17 +4,15 @@
 #include <hyprland/src/desktop/view/window/Window.hpp>
 #include <hyprland/src/desktop/view/window/WindowBackend.hpp>
 #include <hyprland/src/desktop/view/window/WindowPresentation.hpp>
-#include <hyprland/src/eventLoop/EventLoopTimer.hpp>
+#include <hyprland/src/managers/eventLoop/EventLoopTimer.hpp>
 #include <hyprland/src/helpers/AsyncDialogBox.hpp>
-#include <hyprland/src/helpers/memory/ManagerRegistry.hpp>
 #include <hyprland/src/helpers/memory/Memory.hpp>
 #include <hyprland/src/helpers/signal/Signal.hpp>
-#include <hyprland/src/plugins/PluginAPI.hpp>
+#include "../common/plugin_api.hpp"
 #include <hyprutils/os/FileDescriptor.hpp>
 #include <hyprutils/os/Process.hpp>
 
 #include <algorithm>
-#include <chrono>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -23,13 +21,12 @@
 // Hyprland has no public ANR interception API. The required private function
 // is located and validated by a runtime symbol/signature probe below.
 #define private public
-#include <hyprland/src/anr/ANRManager.hpp>
+#include <hyprland/src/managers/ANRManager.hpp>
 #undef private
 
 namespace {
 
-    using ANR::CANRManager;
-    constexpr auto ON_TICK_SIGNATURE        = "ANR::CANRManager::onTick()";
+    constexpr auto ON_TICK_SIGNATURE        = "CANRManager::onTick()";
 
     HANDLE                           g_handle = nullptr;
     SP<Config::Values::CStringValue> g_ignoredTags;
@@ -47,13 +44,15 @@ namespace {
         return value.substr(first, last - first + 1);
     }
 
-    std::vector<std::string> configuredTags() {
-        std::vector<std::string> tags;
-        if (!g_ignoredTags)
+    const std::vector<std::string>& configuredTags() {
+        static std::string              previous;
+        static std::vector<std::string> tags;
+        const auto configured = g_ignoredTags->value();
+        if (configured == previous)
             return tags;
 
-        const std::string configured = g_ignoredTags->value();
-        size_t            start      = 0;
+        tags.clear();
+        size_t start = 0;
         while (start <= configured.size()) {
             const auto end = configured.find(',', start);
             const auto tag = trim(std::string_view{configured}.substr(start, end - start));
@@ -65,6 +64,7 @@ namespace {
             start = end + 1;
         }
 
+        previous = configured;
         return tags;
     }
 
@@ -102,12 +102,8 @@ namespace {
         return true;
     }
 
-    void resetIgnoredClients(CANRManager* manager) {
-        if (!manager)
-            return;
-
-        const auto ignoredTags = configuredTags();
-        if (ignoredTags.empty())
+    void resetIgnoredClients(CANRManager* manager, const std::vector<std::string>& ignoredTags) {
+        if (!manager || ignoredTags.empty())
             return;
 
         for (const auto& data : manager->m_data)
@@ -115,7 +111,8 @@ namespace {
     }
 
     void hookedOnTick(CANRManager* manager) {
-        resetIgnoredClients(manager);
+        const auto& ignoredTags = configuredTags();
+        resetIgnoredClients(manager, ignoredTags);
 
         const auto original = g_onTickHook ? reinterpret_cast<OnTickFn>(g_onTickHook->m_original) : nullptr;
         if (original)
@@ -123,25 +120,15 @@ namespace {
 
         // Keep the counter at zero rather than allowing one missed ping to
         // accumulate on every intentionally ignored ANR pass.
-        resetIgnoredClients(manager);
+        resetIgnoredClients(manager, ignoredTags);
     }
 
     bool installOnTickHook() {
-        const auto            functions = HyprlandAPI::findFunctionsByName(g_handle, "onTick");
-        const SFunctionMatch* match     = nullptr;
-
-        for (const auto& function : functions) {
-            if (function.demangled != ON_TICK_SIGNATURE)
-                continue;
-            if (match)
-                return false;
-            match = &function;
-        }
-
-        if (!match)
+        const auto address = plugin_api::uniqueFunction(g_handle, "onTick", ON_TICK_SIGNATURE);
+        if (!address)
             return false;
 
-        g_onTickHook = HyprlandAPI::createFunctionHook(g_handle, match->address, reinterpret_cast<void*>(&hookedOnTick));
+        g_onTickHook = HyprlandAPI::createFunctionHook(g_handle, address, reinterpret_cast<void*>(&hookedOnTick));
         if (g_onTickHook && g_onTickHook->hook())
             return true;
 
@@ -188,6 +175,7 @@ APICALL EXPORT std::string PLUGIN_API_VERSION() {
 }
 
 APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
+    plugin_api::requireMatchingBuild("anr-tag-ignore");
     g_handle      = handle;
     g_ignoredTags = makeShared<Config::Values::CStringValue>(
         "plugin:anr_tag_ignore:ignored_tags",
@@ -198,7 +186,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     if (!HyprlandAPI::addConfigValueV2(handle, g_ignoredTags))
         throw std::runtime_error("anr-tag-ignore: failed to register configuration");
     if (!installOnTickHook())
-        throw std::runtime_error("anr-tag-ignore: failed to hook ANR::CANRManager::onTick()");
+        throw std::runtime_error("anr-tag-ignore: failed to hook CANRManager::onTick()");
 
     HyprlandAPI::reloadConfig();
     cleanup.release();

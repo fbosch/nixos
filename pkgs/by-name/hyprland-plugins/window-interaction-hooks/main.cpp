@@ -3,16 +3,17 @@
 #include <hyprland/src/desktop/state/ViewState.hpp>
 #include <hyprland/src/desktop/view/window/Window.hpp>
 #include <hyprland/src/event/EventBus.hpp>
-#include <hyprland/src/input/InputManager.hpp>
+#include <hyprland/src/managers/input/InputManager.hpp>
 #include <hyprland/src/workspace/HLWorkspace.hpp>
 #include <hyprland/src/ipc/s2/S2.hpp>
 #include <hyprland/src/layout/LayoutManager.hpp>
 #include <hyprland/src/layout/target/Target.hpp>
-#include <hyprland/src/eventLoop/EventLoopManager.hpp>
+#include <hyprland/src/managers/eventLoop/EventLoopManager.hpp>
 #include <hyprland/src/output/Monitor.hpp>
-#include <hyprland/src/plugins/PluginAPI.hpp>
+#include "../common/plugin_api.hpp"
 
 #include <cstdint>
+#include <cstdio>
 #include <chrono>
 #include <format>
 #include <optional>
@@ -58,12 +59,14 @@ namespace {
     SP<Event::CEventBus::CCustomEvent> g_finishedEvent;
     SP<Event::CEventBus::CCustomEvent> g_updatedEvent;
     SP<Event::CEventBus::CCustomEvent> g_droppedEvent;
-    CHyprSignalListener                g_mouseMoveListener;
+    CHyprSignalListener                g_motionListener;
+    CHyprSignalListener                g_endedListener;
     CHyprSignalListener                g_mouseButtonListener;
     CHyprSignalListener                g_keyListener;
     CHyprSignalListener                g_renderPreListener;
     std::optional<SInteraction>        g_interaction;
-    uint64_t                           g_syncSequence = 0;
+    std::vector<SInteraction>          g_finished;
+    uint64_t                           g_finishSequence = 0;
     uint64_t                           g_deliverySequence = 0;
     std::string                        g_targetEpoch;
 
@@ -94,12 +97,12 @@ namespace {
     }
 
     int captureAtCursor(lua_State* state) {
-        if (!Input::mgr()) {
+        if (!g_pInputManager) {
             lua_pushnil(state);
             return 1;
         }
         const auto window = Desktop::viewState()->hitTest().windowAt(
-            Input::mgr()->getMouseCoordsInternal(),
+            g_pInputManager->getMouseCoordsInternal(),
             Desktop::View::RESERVED_EXTENTS | Desktop::View::INPUT_EXTENTS | Desktop::View::ALLOW_FLOATING);
         pushCapturedTarget(state, window);
         return window && Desktop::View::validMapped(window) && !g_targetEpoch.empty() ? 2 : 1;
@@ -166,9 +169,39 @@ namespace {
     }
 
     void cancelPendingDelivery() {
-        if (g_deliverySequence && EventLoop::mgr())
-            EventLoop::mgr()->removeDoLater(g_deliverySequence);
+        if (g_deliverySequence && g_pEventLoopManager)
+            g_pEventLoopManager->removeDoLater(g_deliverySequence);
         g_deliverySequence = 0;
+    }
+
+    using CustomEvent = Event::CEventBus::CCustomEvent;
+
+    void emitEvent(const SP<CustomEvent>& event, const std::vector<CustomEvent::ValidVariant>& args) {
+        if (const auto result = event->emit(args); !result)
+            std::fprintf(stderr, "window-interaction-hooks: %s: %s\n", event->m_name.c_str(), result.error().c_str());
+    }
+
+    void deliverUpdate(SInteraction& interaction, const SPendingUpdate& update) {
+        const auto window = interaction.window.lock();
+        if (!Desktop::View::validMapped(window))
+            return;
+
+        if (interaction.lastGeometry && sameGeometry(*interaction.lastGeometry, update.geometry))
+            return;
+
+        if (g_updatedEvent) {
+            emitEvent(g_updatedEvent, {
+                window,
+                interaction.kind,
+                update.geometry.x,
+                update.geometry.y,
+                update.geometry.width,
+                update.geometry.height,
+            });
+        }
+
+        postSocketUpdate(window, update.monitor.lock(), interaction.kind, update.geometry);
+        interaction.lastGeometry = update.geometry;
     }
 
     void deliverPendingUpdate() {
@@ -178,41 +211,21 @@ namespace {
 
         auto update = std::move(*g_interaction->pendingUpdate);
         g_interaction->pendingUpdate.reset();
-
-        const auto window = g_interaction->window.lock();
-        if (!Desktop::View::validMapped(window))
-            return;
-
-        if (g_interaction->lastGeometry && sameGeometry(*g_interaction->lastGeometry, update.geometry))
-            return;
-
-        if (g_updatedEvent) {
-            g_updatedEvent->emit({
-                window,
-                g_interaction->kind,
-                update.geometry.x,
-                update.geometry.y,
-                update.geometry.width,
-                update.geometry.height,
-            });
-        }
-
-        postSocketUpdate(window, update.monitor.lock(), g_interaction->kind, update.geometry);
-        g_interaction->lastGeometry = update.geometry;
+        deliverUpdate(*g_interaction, update);
     }
 
     void schedulePendingDelivery() {
-        if (g_deliverySequence || !EventLoop::mgr())
+        if (g_deliverySequence || !g_pEventLoopManager)
             return;
 
-        g_deliverySequence = EventLoop::mgr()->doLater([] { deliverPendingUpdate(); });
+        g_deliverySequence = g_pEventLoopManager->doLater([] { deliverPendingUpdate(); });
     }
 
     bool captureActiveInteraction() {
-        if (!g_handle || !Layout::mgr())
+        if (!g_handle || !g_layoutManager)
             return false;
 
-        const auto& controller = Layout::mgr()->dragController();
+        const auto& controller = g_layoutManager->dragController();
         if (!controller)
             return false;
 
@@ -258,23 +271,6 @@ namespace {
         schedulePendingDelivery();
     }
 
-    void flushFinalUpdate() {
-        if (!g_interaction)
-            return;
-
-        cancelPendingDelivery();
-
-        const auto window = g_interaction->window.lock();
-        if (!Desktop::View::validMapped(window))
-            return;
-
-        g_interaction->pendingUpdate = SPendingUpdate{
-            .monitor  = window->m_monitor,
-            .geometry = window->layoutBox(),
-        };
-        deliverPendingUpdate();
-    }
-
     void emitDropped(const SInteraction& interaction) {
         if (!interaction.sourceWasTiled || interaction.kind != "move" || !interaction.releasePosition || !g_droppedEvent)
             return;
@@ -287,12 +283,12 @@ namespace {
         if (!workspace)
             return;
 
-        g_droppedEvent->emit({window, workspace, interaction.releasePosition->x, interaction.releasePosition->y});
-        if (const auto monitor = workspace->m_monitor.lock(); monitor && Layout::mgr())
-            Layout::mgr()->recalculateMonitor(monitor);
+        emitEvent(g_droppedEvent, {window, workspace, interaction.releasePosition->x, interaction.releasePosition->y});
+        if (const auto monitor = workspace->m_monitor.lock(); monitor && g_layoutManager)
+            g_layoutManager->recalculateMonitor(monitor);
     }
 
-    void emitFinished(SInteraction interaction) {
+    void emitFinished(const SInteraction& interaction) {
         if (!g_finishedEvent)
             return;
 
@@ -301,7 +297,7 @@ namespace {
             return;
 
         const auto geometry = window->layoutBox();
-        g_finishedEvent->emit({
+        emitEvent(g_finishedEvent, {
             window,
             interaction.kind,
             geometry.x,
@@ -311,66 +307,52 @@ namespace {
         });
     }
 
-    void finishInteraction() {
-        if (!g_interaction)
+    void captureRelease() {
+        // Input precedes dragEnd, which clears the target and can warp the pointer.
+        if (captureActiveInteraction() && g_pInputManager)
+            g_interaction->releasePosition = g_pInputManager->getMouseCoordsInternal();
+    }
+
+    void scheduleDragEnd() {
+        if (!g_interaction || !g_pEventLoopManager)
             return;
 
-        flushFinalUpdate();
-
-        auto finished = std::move(*g_interaction);
+        // A new drag can start before idle. Keep each completed target separate
+        // and deliver Lua callbacks outside the controller's dragEnd stack.
+        cancelPendingDelivery();
+        g_finished.push_back(std::move(*g_interaction));
         g_interaction.reset();
-        emitFinished(finished);
-        emitDropped(finished);
-    }
-
-    void syncInteraction() {
-        if (!g_handle || !Layout::mgr())
+        if (g_finishSequence)
             return;
 
-        const auto& controller = Layout::mgr()->dragController();
-        if (!controller)
-            return;
-
-        const auto target = controller->target();
-        if (target) {
-            captureActiveInteraction();
-            return;
-        }
-
-        if (g_interaction)
-            finishInteraction();
-    }
-
-    void scheduleSync(bool captureCurrent, bool captureRelease = false) {
-        // Input events are emitted before Hyprland mutates the drag controller.
-        // Preserve the active target before button/key release, then observe the
-        // resulting lifecycle state from idle. Geometry delivery is frame-driven.
-        if (captureCurrent)
-            syncInteraction();
-        if (captureRelease && g_interaction)
-            g_interaction->releasePosition = Input::mgr()->getMouseCoordsInternal();
-
-        if (g_syncSequence || !EventLoop::mgr())
-            return;
-
-        g_syncSequence = EventLoop::mgr()->doLater([] {
-            g_syncSequence = 0;
-            syncInteraction();
+        g_finishSequence = g_pEventLoopManager->doLater([] {
+            g_finishSequence = 0;
+            auto finished = std::exchange(g_finished, {});
+            for (auto& interaction : finished) {
+                const auto window = interaction.window.lock();
+                if (!Desktop::View::validMapped(window))
+                    continue;
+                deliverUpdate(interaction, {.monitor = window->m_monitor, .geometry = window->layoutBox()});
+                emitFinished(interaction);
+                emitDropped(interaction);
+            }
         });
     }
 
     void cleanupPluginState() {
-        if (g_syncSequence && EventLoop::mgr())
-            EventLoop::mgr()->removeDoLater(g_syncSequence);
-        g_syncSequence = 0;
+        if (g_finishSequence && g_pEventLoopManager)
+            g_pEventLoopManager->removeDoLater(g_finishSequence);
+        g_finishSequence = 0;
         cancelPendingDelivery();
 
-        g_mouseMoveListener.reset();
+        g_motionListener.reset();
+        g_endedListener.reset();
         g_mouseButtonListener.reset();
         g_keyListener.reset();
         g_renderPreListener.reset();
         g_configPreReloadListener.reset();
         g_interaction.reset();
+        g_finished.clear();
         g_targetEpoch.clear();
 
         if (g_handle && g_finishedEvent)
@@ -453,6 +435,9 @@ APICALL EXPORT std::string PLUGIN_API_VERSION() {
 }
 
 APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
+    plugin_api::requireMatchingBuild("window-interaction-hooks");
+    if (!g_layoutManager || !g_layoutManager->dragController() || !g_pEventLoopManager)
+        throw std::runtime_error("window-interaction-hooks: drag controller or event loop unavailable");
     g_handle        = handle;
     g_targetEpoch   = makeTargetEpoch();
     g_finishedEvent = makeShared<Event::CEventBus::CCustomEvent>(
@@ -498,12 +483,16 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     }
 
     g_configPreReloadListener = Event::bus()->m_events.config.preReload.listen([] { g_targetEpoch = makeTargetEpoch(); });
-    g_mouseMoveListener   = Event::bus()->m_events.input.mouse.move.listen([](const auto&, auto&) { scheduleSync(false); });
+    auto& events = g_layoutManager->dragController()->m_events;
+    g_motionListener = events.motion.listen([] { captureActiveInteraction(); });
+    g_endedListener = events.ended.listen(scheduleDragEnd);
     g_mouseButtonListener = Event::bus()->m_events.input.mouse.button.listen([](const auto& event, auto&) {
-        scheduleSync(true, event.state == WL_POINTER_BUTTON_STATE_RELEASED);
+        if (event.state == WL_POINTER_BUTTON_STATE_RELEASED)
+            captureRelease();
     });
-    g_keyListener         = Event::bus()->m_events.input.keyboard.key.listen([](const auto& event, auto&) {
-        scheduleSync(true, event.state == WL_KEYBOARD_KEY_STATE_RELEASED);
+    g_keyListener = Event::bus()->m_events.input.keyboard.key.listen([](const auto& event, auto&) {
+        if (event.state == WL_KEYBOARD_KEY_STATE_RELEASED)
+            captureRelease();
     });
     g_renderPreListener   = Event::bus()->m_events.render.pre.listen([](PHLMONITOR monitor) { captureFrameUpdate(monitor); });
 

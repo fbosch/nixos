@@ -485,13 +485,30 @@ printf '%s\n' 0123456789abcdef0123456789abcdef >"$install_root/persist/etc/machi
 printf '%s\n' AGE-SECRET-KEY-TEST >"$install_root/persist/var/lib/sops-nix/key.txt"
 cp "$install_root/persist/var/lib/sops-nix/key.txt" \
   "$install_root/persist/home/fbb/.config/sops/age/keys.txt"
-ssh-keygen -q -t ed25519 -N '' -f "$install_root/persist/etc/ssh/ssh_host_ed25519_key"
-ssh-keygen -q -t rsa -b 2048 -N '' -f "$install_root/persist/etc/ssh/ssh_host_rsa_key"
+ssh_key_dir="$install_root/persist/etc/ssh"
+for key_type in ed25519 rsa; do
+  key="$ssh_key_dir/ssh_host_${key_type}_key"
+  printf 'ssh-%s fixture-%s\n' "$key_type" "$key_type" >"$key"
+  chmod 0600 "$key"
+  cp "$key" "$key.pub"
+done
+# Called by validate_resume_identities in the sourced installer.
+# shellcheck disable=SC2329
+ssh-keygen() {
+  [[ $# -eq 3 && $1 == -y && $2 == -f && $3 == "$ssh_key_dir/"ssh_host_*_key ]] || return 1
+  cat -- "$3"
+}
 chmod 0444 "$install_root/persist/etc/machine-id"
 chmod 0600 \
   "$install_root/persist/var/lib/sops-nix/key.txt" \
   "$install_root/persist/home/fbb/.config/sops/age/keys.txt"
 validate_resume_identities "$resume_checkout"
+printf '%s\n' 'ssh-ed25519 mismatched-fixture' >"$ssh_key_dir/ssh_host_ed25519_key.pub"
+if validate_resume_identities "$resume_checkout" >/dev/null 2>&1; then
+  printf 'resume identity validation accepted a mismatched SSH public key\n' >&2
+  exit 1
+fi
+cp "$ssh_key_dir/ssh_host_ed25519_key" "$ssh_key_dir/ssh_host_ed25519_key.pub"
 chmod 0644 "$install_root/persist/etc/machine-id"
 printf '\n' >>"$install_root/persist/etc/machine-id"
 if validate_resume_identities "$resume_checkout" >/dev/null 2>&1; then
@@ -503,6 +520,7 @@ if validate_resume_identities "$resume_checkout" >/dev/null 2>&1; then
   printf 'resume identity validation accepted a malformed machine ID\n' >&2
   exit 1
 fi
+unset -f ssh-keygen
 install_root="/mnt/disko-install-root"
 
 export BOOTSTRAP_TEST_NIX_ARGS="$tmp_dir/nix-args"
@@ -727,7 +745,16 @@ if [ "$(lsblk --noheadings --nodeps --raw --output MAJ:MIN "$luks_device")" != "
   printf 'resume fixture did not expose the expected LUKS partition identity\n' >&2
   exit 1
 fi
+fixture_luks_mapping_open=false
+is_block_device() {
+  [ "$1" = "/dev/mapper/cryptsystem" ] && [ "$fixture_luks_mapping_open" = "true" ]
+}
 verify_resume_storage_inactive
+if fixture_luks_mapping_open=true verify_resume_storage_inactive 2>"$tmp_dir/resume-storage-error"; then
+  printf 'resume storage validation accepted an open LUKS mapping\n' >&2
+  exit 1
+fi
+grep -Fqx 'Error    Cannot resume while the target LUKS mapping is already open: cryptsystem' "$tmp_dir/resume-storage-error"
 printf '%s\n' '2 1 0:2 / /mnt/disko-install-root/nix rw - tmpfs tmpfs rw' >"$resume_mountinfo_file"
 if verify_resume_storage_inactive >/dev/null 2>&1; then
   printf 'resume storage validation accepted an existing child mount\n' >&2
@@ -799,6 +826,14 @@ target_swap_active="true"
 test_target_install_flake="$tmp_dir/target-install-flake"
 target_install_flake="$test_target_install_flake"
 mkdir "$target_install_flake"
+cryptsetup() {
+  printf 'cleanup fixture unexpectedly invoked cryptsetup\n' >&2
+  return 1
+}
+vgchange() {
+  printf 'cleanup fixture unexpectedly invoked vgchange\n' >&2
+  return 1
+}
 cleanup_iso_install
 if [ -e "$iso_work_dir" ]; then
   printf 'ISO credential workspace was not removed\n' >&2

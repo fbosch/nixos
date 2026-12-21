@@ -1,8 +1,8 @@
 #include <hyprland/src/event/EventBus.hpp>
 #include <hyprland/src/ipc/s2/S2.hpp>
-#include <hyprland/src/input/InputManager.hpp>
+#include <hyprland/src/managers/input/InputManager.hpp>
 #include <hyprland/src/output/Monitor.hpp>
-#include <hyprland/src/plugins/PluginAPI.hpp>
+#include "../common/plugin_api.hpp"
 #include <hyprland/src/state/MonitorState.hpp>
 
 #include <format>
@@ -88,10 +88,10 @@ namespace {
     }
 
     bool emitZone(bool force) {
-        if (!g_state.active || !Input::mgr() || !State::monitorState())
+        if (!g_state.active || !g_pInputManager || !State::monitorState())
             return false;
 
-        const auto pointer = Input::mgr()->getMouseCoordsInternal();
+        const auto pointer = g_pInputManager->getMouseCoordsInternal();
         PHLMONITOR monitor;
         for (const auto& candidate : State::monitorState()->monitors()) {
             const auto right  = candidate->m_position.x + candidate->m_size.x;
@@ -154,6 +154,7 @@ APICALL EXPORT std::string PLUGIN_API_VERSION() {
 }
 
 APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
+    plugin_api::requireMatchingBuild("pointer-edge-hooks");
     CPluginInitializationGuard cleanup;
     if (!HyprlandAPI::addLuaFunction(handle, "pointer_edge_hooks", "start", startPointer) ||
         !HyprlandAPI::addLuaFunction(handle, "pointer_edge_hooks", "stop", stopPointerLua) ||

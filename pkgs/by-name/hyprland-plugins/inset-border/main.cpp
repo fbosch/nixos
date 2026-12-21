@@ -10,8 +10,8 @@
 #include <hyprland/src/desktop/view/window/WindowEffectsController.hpp>
 #include <hyprland/src/desktop/view/window/WindowPresentation.hpp>
 #include <hyprland/src/event/EventBus.hpp>
-#include <hyprland/src/fullscreen/FullscreenController.hpp>
-#include <hyprland/src/plugins/PluginAPI.hpp>
+#include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
+#include "../common/plugin_api.hpp"
 #include <hyprland/src/render/Framebuffer.hpp>
 #include <hyprland/src/render/OpenGL.hpp>
 #include <hyprland/src/render/Renderer.hpp>
@@ -410,7 +410,7 @@ void main() {
             return g_advancedBlendSupported;
 
         g_capabilitiesChecked = true;
-        if (!Render::GL::gl() || !g_transformHook) {
+        if (!Render::GL::g_pHyprOpenGL || !g_transformHook) {
             HyprlandAPI::addNotification(g_handle, "inset-border: isolated blending unavailable; using normal blending", CHyprColor{1.F, 0.7F, 0.2F, 1.F}, 5000.F);
             return false;
         }
@@ -488,7 +488,7 @@ void main() {
         const auto colorCount = std::min(color.m_colors.size(), MAXIMUM_GRADIENT_COLORS);
         std::vector<CHyprColor> colors{color.m_colors.begin(), color.m_colors.begin() + colorCount};
         const Config::CGradientValueData boundedColor{std::move(colors), normalizedGradientAngle(color.m_angle)};
-        Render::GL::gl()->renderBorder(ctx, data.box, boundedColor,
+        Render::GL::g_pHyprOpenGL->renderBorder(ctx, data.box, boundedColor,
                                     {.round         = data.round,
                                      .roundingPower = data.roundingPower,
                                      .borderSize    = data.borderSize,
@@ -511,24 +511,24 @@ void main() {
 
         CBox box = innerBox;
         box.expand(scaledBorderSize);
-        const auto rounding = data.round.expanded(scaledBorderSize).clamped(box.size());
-        const auto outerRounding = data.outerRound == Math::SCornerRadii{-1.F} ? rounding : data.outerRound.clamped(box.size());
-        const auto matrix = Render::renderer()->projectBoxToTarget(ctx, box);
+        const auto rounding = std::clamp<double>(data.round > 0 ? data.round + scaledBorderSize : 0, 0, std::min(box.width, box.height) / 2);
+        const auto outerRounding = data.outerRound == -1 ? rounding : std::clamp<double>(data.outerRound, 0, std::min(box.width, box.height) / 2);
+        const auto matrix = g_pHyprRenderer->projectBoxToTarget(ctx, box);
 
-        const auto previousBlend = Render::GL::gl()->blendEnabled();
-        Render::GL::gl()->blend(false);
+        const auto previousBlend = Render::GL::g_pHyprOpenGL->blendEnabled();
+        Render::GL::g_pHyprOpenGL->blend(false);
         const Hyprutils::Utils::CScopeGuard restoreGlState{[previousBlend] {
             glBindVertexArray(0);
-            Render::GL::gl()->blend(previousBlend);
+            Render::GL::g_pHyprOpenGL->blend(previousBlend);
         }};
 
-        const auto shader = Render::GL::gl()->useShader(g_advancedBlendShader);
+        const auto shader = Render::GL::g_pHyprOpenGL->useShader(g_advancedBlendShader);
         shader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_TRUE, matrix.getMatrix());
         shader->setUniformFloat2(SHADER_TOP_LEFT, static_cast<float>(box.x), static_cast<float>(box.y));
         shader->setUniformFloat2(SHADER_FULL_SIZE, static_cast<float>(box.width), static_cast<float>(box.height));
         shader->setUniformFloat2(SHADER_FULL_SIZE_UNTRANSFORMED, static_cast<float>(box.width), static_cast<float>(box.height));
-        shader->setUniformFloat4(SHADER_RADIUS, rounding.topLeft, rounding.topRight, rounding.bottomRight, rounding.bottomLeft);
-        shader->setUniformFloat4(SHADER_RADIUS_OUTER, outerRounding.topLeft, outerRounding.topRight, outerRounding.bottomRight, outerRounding.bottomLeft);
+        shader->setUniformFloat4(SHADER_RADIUS, rounding, rounding, rounding, rounding);
+        shader->setUniformFloat4(SHADER_RADIUS_OUTER, outerRounding, outerRounding, outerRounding, outerRounding);
         shader->setUniformFloat(SHADER_ROUNDING_POWER, data.roundingPower);
         shader->setUniformFloat(SHADER_THICK, scaledBorderSize);
         shader->setUniformFloat(SHADER_ALPHA, data.a);
@@ -542,14 +542,14 @@ void main() {
         shader->setUniformFloat(SHADER_ANGLE, normalizedGradientAngle(color.m_angle));
 
         CRegion borderRegion = renderData.damage.copy().intersect(box);
-        borderRegion.subtract(innerBox.copy().expand(-scaledBorderSize - std::max(rounding.max(), outerRounding.max())));
+        borderRegion.subtract(innerBox.copy().expand(-scaledBorderSize - std::max(rounding, outerRounding)));
         if (renderData.clipBox.width != 0 && renderData.clipBox.height != 0)
             borderRegion.intersect(renderData.clipBox);
 
         if (g_framebufferFetchMode == eFramebufferFetchMode::NON_COHERENT)
             g_framebufferFetchBarrier();
         else if (g_framebufferFetchMode == eFramebufferFetchMode::TEXTURE_BARRIER) {
-            Render::GL::gl()->setActiveTexture(GL_TEXTURE0);
+            Render::GL::g_pHyprOpenGL->setActiveTexture(GL_TEXTURE0);
             framebufferTexture->bind();
             shader->setUniformInt(SHADER_TEX, 0);
             // NV_texture_barrier permits one same-texel fetch and write per fragment after this barrier.
@@ -558,7 +558,7 @@ void main() {
 
         glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
         borderRegion.forEachRect([&ctx](const auto& rect) {
-            Render::GL::gl()->scissor(ctx, &rect, ctx.m_data.transformDamage);
+            Render::GL::g_pHyprOpenGL->scissor(ctx, &rect, ctx.m_data.transformDamage);
             glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
         });
     }
@@ -598,27 +598,17 @@ void main() {
             return false;
 
         // Isolate the window group so transparent client pixels never expose the desktop to the blend shader.
-        const auto window = Render::renderer() ? Render::renderer()->context().m_data.currentWindow.lock() : nullptr;
+        const auto window = g_pHyprRenderer ? g_pHyprRenderer->context().m_data.currentWindow.lock() : nullptr;
         return window && &window->effects() == controller && borderVisible(window);
     }
 
     bool installTransformHook() {
         constexpr std::string_view EXPECTED_SIGNATURE = "Desktop::View::CWindowEffectsController::hasActiveTransformers() const";
-        const auto                 functions          = HyprlandAPI::findFunctionsByName(g_handle, "hasActiveTransformers");
-        const SFunctionMatch*      match              = nullptr;
-
-        for (const auto& function : functions) {
-            if (function.demangled != EXPECTED_SIGNATURE)
-                continue;
-            if (match)
-                return false;
-            match = &function;
-        }
-
-        if (!match)
+        const auto address = plugin_api::uniqueFunction(g_handle, "hasActiveTransformers", EXPECTED_SIGNATURE);
+        if (!address)
             return false;
 
-        g_transformHook = HyprlandAPI::createFunctionHook(g_handle, match->address, reinterpret_cast<void*>(&hookHasActiveTransformers));
+        g_transformHook = HyprlandAPI::createFunctionHook(g_handle, address, reinterpret_cast<void*>(&hookHasActiveTransformers));
         if (g_transformHook && g_transformHook->hook())
             return true;
 
@@ -707,16 +697,16 @@ void main() {
                 return;
 
             const auto roundingPower = static_cast<double>(window->presentation().roundingPower());
-            const auto innerRounding = window->presentation().rounding().inset(borderInset + borderThickness);
+            const auto innerRounding = std::max(0.F, window->presentation().rounding() - borderInset - borderThickness);
             const auto correctionOffset =
                 borderThickness * (std::sqrt(2.0) - 1.0) * std::max(2.0 - roundingPower, 0.0);
-            const auto outerRounding = innerRounding.expanded(static_cast<float>(borderThickness - correctionOffset));
+            const auto outerRounding = innerRounding > 0.F ? std::max(0.F, innerRounding + static_cast<float>(borderThickness - correctionOffset)) : 0.F;
 
             CBorderPassElement::SBorderData data;
             data.box           = windowBox;
             data.grad1         = colorForWindow(window);
-            data.round         = innerRounding * monitor->m_scale;
-            data.outerRound    = outerRounding * monitor->m_scale;
+            data.round         = static_cast<int>(std::round(innerRounding * monitor->m_scale));
+            data.outerRound    = static_cast<int>(std::round(outerRounding * monitor->m_scale));
             data.roundingPower = static_cast<float>(roundingPower);
             data.a             = alpha;
             data.borderSize    = borderThickness;
@@ -753,7 +743,7 @@ void main() {
             CBox windowBox = {m_lastWindowPos.x, m_lastWindowPos.y, m_lastWindowSize.x, m_lastWindowSize.y};
             windowBox.translate(workspaceOffset + window->presentation().floatingOffset());
 
-            Render::renderer()->damageBox(windowBox);
+            g_pHyprRenderer->damageBox(windowBox);
         }
 
         eDecorationLayer getDecorationLayer() override {
@@ -809,6 +799,7 @@ extern "C" __attribute__((visibility("default"))) std::string PLUGIN_API_VERSION
 }
 
 extern "C" __attribute__((visibility("default"))) PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
+    plugin_api::requireMatchingBuild("inset-border");
     g_handle = handle;
 
     g_enabled = makeShared<Config::Values::CBoolValue>("plugin:inset_border:enabled", "Draw the inset window keyline", true);
@@ -849,13 +840,13 @@ extern "C" __attribute__((visibility("default"))) PLUGIN_DESCRIPTION_INFO PLUGIN
 
 extern "C" __attribute__((visibility("default"))) void PLUGIN_EXIT() {
     g_windowOpenListener.reset();
-    if (Render::renderer())
-        IHyprRenderer::currentPass(Render::renderer()->context()).clear();
+    if (g_pHyprRenderer)
+        IHyprRenderer::currentPass(g_pHyprRenderer->context()).clear();
     if (g_transformHook)
         HyprlandAPI::removeFunctionHook(g_handle, g_transformHook);
     g_transformHook = nullptr;
-    if (g_advancedBlendShader && Render::GL::gl())
-        Render::GL::gl()->makeEGLCurrent();
+    if (g_advancedBlendShader && Render::GL::g_pHyprOpenGL)
+        Render::GL::g_pHyprOpenGL->makeEGLCurrent();
     g_advancedBlendShader.reset();
     g_handle = nullptr;
 }

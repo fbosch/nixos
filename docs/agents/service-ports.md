@@ -1,41 +1,51 @@
-# Service Ports
+# Service ports
 
-Current service port assignments used by the `rvn-srv` host.
-
-Declared exposed ports for `rvn-srv` are linted against this document.
+This page lists the ports declared by `services.exposedPorts` on `rvn-srv`.
+A listed port is not necessarily reachable from the LAN.
 
 ## Port map
 
-| Service                   | Port(s)                        | Notes                                         |
-| ------------------------- | ------------------------------ | --------------------------------------------- |
-| atuin                     | `8086/tcp`                     | Shell history sync server                     |
-| atticd                    | `8081/tcp`                     | Default atticd API port                       |
-| home-assistant            | `8123/tcp`                     | Home automation web UI                        |
-| freshrss                  | `8084/tcp`                     | RSS reader web interface                      |
-| glance-container (nginx)  | `8080/tcp`                     | LAN web UI and API router                     |
-| glance-container          | `8083/tcp`                     | Loopback Glance backend                       |
-| pihole-container          | `8082/tcp`, `53/tcp`, `53/udp` | Web UI + DNS                                  |
-| dozzle                    | `8090/tcp`                     | Container log viewer                          |
-| gluetun-container         | `8889/tcp`, `8000/tcp`         | Proxy + control API                           |
-| tinyproxy                 | `8888/tcp`                     | Local/TS proxy                                |
-| uptime-kuma               | `3001/tcp`                     | Monitoring web UI                             |
-| prowlarr                  | `9696/tcp`                     | *arr indexer manager                          |
-| tailscale-relay           | `40000/udp`                    | DERP relay server port                        |
-| helium-services-container | `8100/tcp`                     | Helium service HTTP port                      |
-| linkwarden-container      | `3100/tcp`                     | Web UI                                        |
-| rdtclient                 | `6500/tcp`                     | Web UI/API                                    |
-| flaresolverr-container    | `8191/tcp`                     | FlareSolverr API                              |
-| speedtest-tracker         | `8085/tcp`                     | Web UI                                        |
-| termix-container          | `7310/tcp`                     | Container web port                            |
-| priceghost-container      | `8089/tcp`                     | Price tracking web UI                         |
-| glance-shared-todo        | `8091/tcp`, `8092/tcp`         | Loopback API + LAN MCP                        |
-| plex (nginx)              | `32402/tcp`                    | Reverse proxy port                            |
-| plex-prefetch             | `32403/tcp`                    | Authenticated loopback webhook, no LAN access  |
-| onwatch-container         | `9211/tcp`                     | API quota tracker dashboard                   |
-| rsshub-container          | `1200/tcp`                     | RSS feed aggregation service                  |
+<!-- BEGIN GENERATED SERVICE PORTS -->
+
+| Service                     | Ports                          |
+| --------------------------- | ------------------------------ |
+| `atticd`                    | `8081/tcp`                     |
+| `atuin`                     | `8086/tcp`                     |
+| `dozzle`                    | `8090/tcp`                     |
+| `flaresolverr-container`    | `8191/tcp`                     |
+| `freshrss`                  | `8084/tcp`                     |
+| `glance-container`          | `8080/tcp`, `8083/tcp`         |
+| `glance-shared-todo`        | `8091/tcp`, `8092/tcp`         |
+| `glances`                   | `61208/tcp`                    |
+| `gluetun-container`         | `8000/tcp`, `8889/tcp`         |
+| `helium-services-container` | `8100/tcp`                     |
+| `home-assistant`            | `8123/tcp`                     |
+| `linkwarden-container`      | `3100/tcp`                     |
+| `onwatch-container`         | `9211/tcp`                     |
+| `pihole-container`          | `53/tcp`, `8082/tcp`, `53/udp` |
+| `plex-nginx`                | `32402/tcp`                    |
+| `plex-prefetch`             | `32403/tcp`                    |
+| `priceghost-container`      | `8089/tcp`                     |
+| `prowlarr`                  | `9696/tcp`                     |
+| `rdtclient`                 | `6500/tcp`                     |
+| `rsshub-container`          | `1200/tcp`                     |
+| `speedtest-tracker`         | `8085/tcp`                     |
+| `tailscale-relay`           | `40000/udp`                    |
+| `termix-container`          | `7310/tcp`                     |
+| `tinyproxy`                 | `8888/tcp`                     |
+| `uptime-kuma`               | `3001/tcp`                     |
+
+<!-- END GENERATED SERVICE PORTS -->
+
+## Routing notes
+
+- Glance uses nginx for the LAN UI and API on port 8080. The Glance backend listens on loopback on port 8083.
+- Glance Shared Todo uses port 8091 for its loopback API and port 8092 for its LAN MCP endpoint.
+- Plex uses nginx on port 32402. The authenticated Plex prefetch webhook listens on loopback on port 32403.
 
 ## Update workflow
 
-1. Before assigning a new port, search for conflicts in `modules/**/*.nix`.
-2. Keep this file updated when adding or changing service ports.
-3. For service modules, also update `services.exposedPorts` declarations used by `validation/container-port-conflicts`.
+1. Search `modules/**/*.nix` for conflicts before assigning a new port.
+2. Update `services.exposedPorts` and the firewall rule in the owning service module as needed.
+3. Run `just update-service-ports` to regenerate the table.
+4. Run `just check-service-ports` to check the result.

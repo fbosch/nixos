@@ -1,5 +1,5 @@
 #include <hyprland/src/event/EventBus.hpp>
-#include <hyprland/src/plugins/PluginAPI.hpp>
+#include "../common/plugin_api.hpp"
 #include <hyprland/src/pointer/PointerManager.hpp>
 #include <hyprland/src/config/values/types/ColorValue.hpp>
 #include <hyprland/src/config/values/types/IntValue.hpp>
@@ -26,6 +26,19 @@ namespace {
     constexpr int                   MAXIMUM_OUTLINE_LOGICAL_PIXELS = 4;
     constexpr int                   MAXIMUM_OUTLINE_PIXELS         = 8;
     constexpr Config::INTEGER       DEFAULT_OUTLINE_COLOR          = 0xF56099C0;
+
+    constexpr const char*           OUTLINE_VERTEX_SHADER = R"GLSL(#version 300 es
+
+uniform mat3 proj;
+in vec2 pos;
+in vec2 texcoord;
+out vec2 v_texcoord;
+
+void main() {
+    gl_Position = vec4(proj * vec3(pos, 1.0), 1.0);
+    v_texcoord = texcoord;
+}
+)GLSL";
 
     constexpr const char*           OUTLINE_FRAGMENT_SHADER = R"GLSL(
 #version 300 es
@@ -98,11 +111,11 @@ void main() {
         if (g_shader)
             return true;
 
-        if (g_shaderFailed || !Render::GL::gl() || !Render::GL::gl()->m_shadersInitialized || !Render::GL::gl()->m_shaders)
+        if (g_shaderFailed || !Render::GL::g_pHyprOpenGL)
             return false;
 
         auto shader = makeShared<CShader>();
-        if (!shader->createProgram(Render::GL::gl()->m_shaders->TEXVERTSRC, OUTLINE_FRAGMENT_SHADER, true, true)) {
+        if (!shader->createProgram(OUTLINE_VERTEX_SHADER, OUTLINE_FRAGMENT_SHADER, true, true)) {
             g_shaderFailed = true;
             return false;
         }
@@ -157,36 +170,36 @@ void main() {
 
             CBox projectedBox = m_drawBoxPixels;
             renderData.renderModif.applyToBox(projectedBox);
-            const auto matrix = Render::renderer()->projectBoxToTarget(ctx, projectedBox, Math::invertTransform(m_texture->m_transform));
+            const auto matrix = g_pHyprRenderer->projectBoxToTarget(ctx, projectedBox, Math::invertTransform(m_texture->m_transform));
 
-            Render::GL::gl()->setActiveTexture(GL_TEXTURE0);
+            Render::GL::g_pHyprOpenGL->setActiveTexture(GL_TEXTURE0);
             m_texture->bind();
             m_texture->setTexParameter(GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
             m_texture->setTexParameter(GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
             m_texture->setTexParameter(GL_TEXTURE_MAG_FILTER, GL_LINEAR);
             m_texture->setTexParameter(GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-            Render::GL::gl()->blend(true);
+            Render::GL::g_pHyprOpenGL->blend(true);
 
-            const auto shader = Render::GL::gl()->useShader(g_shader);
+            const auto shader = Render::GL::g_pHyprOpenGL->useShader(g_shader);
             shader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_TRUE, matrix.getMatrix());
             shader->setUniformInt(SHADER_TEX, 0);
             shader->setUniformFloat2(SHADER_FULL_SIZE, m_cursorBoxPixels.width, m_cursorBoxPixels.height);
             shader->setUniformFloat(SHADER_RADIUS, m_radiusPixels);
 
-            const auto color = Render::renderer()->getConvertedColor(ctx, outlineColor());
+            const auto color = g_pHyprRenderer->getConvertedColor(ctx, outlineColor());
             shader->setUniformFloat4(SHADER_COLOR, color.r, color.g, color.b, color.a);
 
             glBindVertexArray(static_cast<GLuint>(shader->getUniformLocation(SHADER_SHADER_VAO)));
             damage.forEachRect([&ctx](const auto& rect) {
-                Render::GL::gl()->scissor(ctx, &rect, ctx.m_data.transformDamage);
+                Render::GL::g_pHyprOpenGL->scissor(ctx, &rect, ctx.m_data.transformDamage);
                 glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
             });
 
             glBindVertexArray(0);
-            Render::GL::gl()->bindArrayBuffer(0);
-            Render::GL::gl()->scissor(ctx, nullptr);
+            Render::GL::g_pHyprOpenGL->bindArrayBuffer(0);
+            Render::GL::g_pHyprOpenGL->scissor(ctx, nullptr);
             m_texture->unbind();
-            Render::GL::gl()->setActiveTexture(GL_TEXTURE0);
+            Render::GL::g_pHyprOpenGL->setActiveTexture(GL_TEXTURE0);
             return {};
         }
 
@@ -240,7 +253,7 @@ void main() {
     }
 
     void queueOutlineForMonitor(Render::CRenderContext& ctx, PHLMONITOR monitor) {
-        if (!g_outlineEnabled || !monitor || monitor->isMirror() || !monitor->m_enabled || !monitor->m_dpmsStatus || !Render::renderer()->shouldRenderCursor() ||
+        if (!g_outlineEnabled || !monitor || monitor->isMirror() || !monitor->m_enabled || !monitor->m_dpmsStatus || !g_pHyprRenderer->shouldRenderCursor() ||
             !Pointer::mgr()->softwareLockedFor(monitor))
             return;
 
@@ -302,7 +315,8 @@ APICALL EXPORT std::string PLUGIN_API_VERSION() {
 }
 
 APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
-    if (!Render::renderer() || Render::renderer()->type() != IHyprRenderer::RT_GL)
+    plugin_api::requireMatchingBuild("cursor-outline");
+    if (!g_pHyprRenderer || g_pHyprRenderer->type() != IHyprRenderer::RT_GL)
         throw std::runtime_error("cursor-outline: OpenGL renderer required");
 
     g_outlineThickness =
@@ -359,13 +373,13 @@ APICALL EXPORT void PLUGIN_EXIT() {
     g_mouseMoveListener.reset();
     g_cursorChangedListener.reset();
     setOutlineEnabled(false);
-    if (Render::renderer())
-        IHyprRenderer::currentPass(Render::renderer()->context()).clear();
+    if (g_pHyprRenderer)
+        IHyprRenderer::currentPass(g_pHyprRenderer->context()).clear();
 
     if (g_shader) {
-        Render::GL::gl()->makeEGLCurrent();
-        if (Render::GL::gl()->m_shadersInitialized)
-            Render::GL::gl()->useShader(Render::GL::gl()->getShaderVariant(SH_FRAG_PASSTHRURGBA));
+        Render::GL::g_pHyprOpenGL->makeEGLCurrent();
+        if (Render::g_pShaderLoader)
+            Render::GL::g_pHyprOpenGL->useShader(Render::GL::g_pHyprOpenGL->getShaderVariant(SH_FRAG_PASSTHRURGBA));
     }
     g_shader.reset();
     g_outlineThickness.reset();

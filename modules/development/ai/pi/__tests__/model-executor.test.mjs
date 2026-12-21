@@ -294,6 +294,31 @@ test("the executor opens only the agent directory's credential files", async () 
   }
 });
 
+test("host and sandbox derive fast Codex variants from the same overridden catalog", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-codex-catalog-"));
+  cleanup.push(() => rm(dir, { recursive: true, force: true }));
+  const modelsPath = join(dir, "models.json");
+  await writeFile(modelsPath, JSON.stringify({
+    providers: { "openai-codex": { modelOverrides: { "gpt-6.2-sol": { contextWindow: 1050000 } } } },
+  }));
+  for (const executorSocket of [null, join(dir, "executor.sock")]) {
+    const runtime = await ModelRuntime.create({
+      credentials: AuthStorage.inMemory(), modelsPath, executorSocket, refreshOnCreate: false,
+    });
+    cleanup.push(() => runtime.dispose());
+    const models = runtime.getModels("openai-codex");
+    const standard = models.filter(({ id }) => !id.endsWith("-fast"));
+    assert.ok(standard.length > 0);
+    for (const base of standard) {
+      const id = `${base.id}-fast`;
+      const fast = runtime.getPhysicalModel("openai-codex", id);
+      assert.deepEqual(fast, { ...base, id, name: `${base.name} Fast`, codexFastBaseId: base.id });
+    }
+    assert.equal(runtime.getPhysicalModel("openai-codex", "gpt-6.2-sol-fast").contextWindow, 1050000);
+    assert.equal(new Set(models.map(({ id }) => id)).size, models.length);
+  }
+});
+
 test("the executor resolves models from its own catalog and rejects unknown models before contacting a provider", async () => {
   const { upstream, sandbox, model } = await fixture({ "auth.json": { anthropic: { type: "api_key", key: API_KEY } } });
   const { message } = await run(sandbox, { ...model, id: "fixture-unknown-model", baseUrl: "http://127.0.0.1:9" });

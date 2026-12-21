@@ -6,7 +6,7 @@
 #include <hyprland/src/event/EventBus.hpp>
 #include <hyprland/src/layout/target/Target.hpp>
 #include <hyprland/src/output/Monitor.hpp>
-#include <hyprland/src/plugins/PluginAPI.hpp>
+#include "../common/plugin_api.hpp"
 
 #include <algorithm>
 #include <initializer_list>
@@ -292,10 +292,7 @@ void cleanup() {
 APICALL EXPORT std::string PLUGIN_API_VERSION() { return HYPRLAND_API_VERSION; }
 
 APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
-    const char* runtimeHash = __hyprland_api_get_hash();
-    const char* buildHash = __hyprland_api_get_client_hash();
-    if (!runtimeHash || !buildHash || std::string_view(runtimeHash) != std::string_view(buildHash))
-        throw std::runtime_error("transient-placement: Hyprland build/runtime API hash mismatch; rebuild the plugin");
+    plugin_api::requireMatchingBuild("transient-placement");
     g_pluginHandle = handle;
     if (!HyprlandAPI::addLuaFunction(handle, "transient_placement", "configure", configure)) {
         g_pluginHandle = nullptr;

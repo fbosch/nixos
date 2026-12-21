@@ -25,7 +25,10 @@ pluginStdenv.mkDerivation {
   src = lib.fileset.toSource {
     root = pluginRoot;
     fileset = lib.fileset.unions (
-      [ (lib.fileset.difference src (lib.fileset.maybeMissing (src + "/build"))) ] ++ extraFiles
+      [
+        (lib.fileset.difference src (lib.fileset.maybeMissing (src + "/build")))
+        ./common/plugin_api.hpp
+      ] ++ extraFiles
     );
   };
   sourceRoot = "source/${pname}";
