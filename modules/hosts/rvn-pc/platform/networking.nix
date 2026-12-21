@@ -23,7 +23,7 @@
           strict-order = true;
           listen-address = "127.0.0.1";
           bind-interfaces = true;
-          log-queries = "extra";
+          cache-size = 4096;
           address = [
             "/${config.flake.meta.synology.domain}/${config.flake.meta.nas.ipAddress}"
           ];
