@@ -20,7 +20,6 @@ Declared exposed ports for `rvn-srv` are linted against this document.
 | tinyproxy                 | `8888/tcp`                     | Local/TS proxy                                |
 | uptime-kuma               | `3001/tcp`                     | Monitoring web UI                             |
 | prowlarr                  | `9696/tcp`                     | *arr indexer manager                          |
-| glances                   | `61208/tcp`                    | Monitoring web UI                             |
 | tailscale-relay           | `40000/udp`                    | DERP relay server port                        |
 | helium-services-container | `8100/tcp`                     | Helium service HTTP port                      |
 | linkwarden-container      | `3100/tcp`                     | Web UI                                        |
