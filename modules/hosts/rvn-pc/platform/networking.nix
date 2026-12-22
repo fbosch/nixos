@@ -49,13 +49,14 @@ in
         tc qdisc replace dev ${ifb} root handle ca4: cake bandwidth 400mbit besteffort ethernet ingress
         ip link set ${ifb} up
 
-        # Default to unshaped FQ-CoDel for LAN, IPv6 and link-layer traffic.
-        tc qdisc add dev ${ethernet} root handle ca1: prio bands 2 priomap 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+        # Serve capped CAKE first so a saturated LAN cannot starve internet traffic.
+        # Default to the second band (FQ-CoDel) for LAN, IPv6 and link-layer traffic.
+        tc qdisc add dev ${ethernet} root handle ca1: prio bands 2 priomap 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
         touch "$RUNTIME_DIRECTORY/root"
-        tc qdisc replace dev ${ethernet} parent ca1:1 handle ca3: fq_codel
-        tc qdisc replace dev ${ethernet} parent ca1:2 handle ca2: cake bandwidth 430mbit besteffort ethernet
-        tc filter add dev ${ethernet} parent ca1: protocol ip pref 10 flower skip_hw dst_ip ${lan} classid ca1:1
-        tc filter add dev ${ethernet} parent ca1: protocol ip pref 20 matchall skip_hw classid ca1:2
+        tc qdisc replace dev ${ethernet} parent ca1:1 handle ca2: cake bandwidth 430mbit besteffort ethernet
+        tc qdisc replace dev ${ethernet} parent ca1:2 handle ca3: fq_codel
+        tc filter add dev ${ethernet} parent ca1: protocol ip pref 10 flower skip_hw dst_ip ${lan} classid ca1:2
+        tc filter add dev ${ethernet} parent ca1: protocol ip pref 20 matchall skip_hw classid ca1:1
 
         tc qdisc add dev ${ethernet} handle ffff: ingress
         touch "$RUNTIME_DIRECTORY/ingress"
