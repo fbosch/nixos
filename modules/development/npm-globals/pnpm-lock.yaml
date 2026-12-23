@@ -14,7 +14,7 @@ overrides:
   path-to-regexp@>=8.0.0 <8.4.0: '>=8.4.0'
   smol-toml@<1.6.1: '>=1.6.1'
   srvx@<0.11.13: '>=0.11.13'
-  tar@>=7.0.0 <7.5.21: '>=7.5.21 <8'
+  tar@>=7.0.0 <7.5.21: '>=7.5.21 <9'
   undici@<5.29.0: '>=5.29.0'
   undici@<6.23.0: '>=6.23.0'
   undici@<6.24.0: '>=6.24.0'
@@ -1785,6 +1785,7 @@ packages:
   glob@13.0.6:
     resolution: {integrity: sha512-Wjlyrolmm8uDpm/ogGyXZXb1Z+Ca2B8NbJwqBVg0axK9GbBeoS7yGV6vjXnYdGm6X53iehEuxxbyiKp8QmN4Vw==}
     engines: {node: 18 || 20 || >=22}
+    deprecated: Old versions of glob are not supported, and contain widely publicized security vulnerabilities, which have been fixed in the current version. Please update. Support for old versions may be purchased (at exorbitant rates) by contacting i@izs.me
 
   graceful-fs@4.2.11:
     resolution: {integrity: sha512-RbJ5/jmFcNNCcDV5o9eTnBLJ/HszWV0P73bc+Ff4nS/rJj+YaS6IGyiOL0VoBYX+l1Wrl3k63h/KrH+nhJ0XvQ==}
