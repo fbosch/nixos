@@ -5,7 +5,6 @@
       environment.systemPackages = with pkgs; [
         attic-client
         gparted
-        mission-center
         polkit
         polkit_gnome
         parted

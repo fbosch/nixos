@@ -9,6 +9,20 @@ let
         allowUnfree = true;
         cudaSupport = true;
       };
+      overlays = [
+        (final: prev: {
+          pythonPackagesExtensions = prev.pythonPackagesExtensions ++ [
+            (_: pythonPrev: {
+              opencv4 = pythonPrev.opencv4.overrideAttrs (old: {
+                # OpenCV's FindCUDA misses the toolkit's driver stub in the sandbox.
+                cmakeFlags = old.cmakeFlags ++ [
+                  "-DCUDA_CUDA_LIBRARY:FILEPATH=${final.cudaPackages.cuda_cudart}/lib/stubs/libcuda.so"
+                ];
+              });
+            })
+          ];
+        })
+      ];
     };
   dataDir = "/mnt/storage/ComfyUI";
   port = 8188;
@@ -18,44 +32,6 @@ in
     { lib, pkgs, ... }:
     let
       comfyuiPkgs = comfyuiPkgsFor pkgs.stdenv.hostPlatform.system;
-      comfyuiPackage = lib.makeOverridable
-        (
-          { extraPackages ? (_: [ ])
-          ,
-          }:
-          (comfyuiPkgs.comfyui.override { withManager = true; }).overrideAttrs (
-            old:
-            let
-              pythonEnv = old.passthru.pythonEnv.override (pythonEnvArgs: {
-                extraLibs =
-                  pythonEnvArgs.extraLibs
-                  ++ [
-                    comfyuiPkgs.python3Packages.color-matcher
-                    comfyuiPkgs.python3Packages.opencv-python
-                    comfyuiPkgs.python3Packages.soundfile
-                    comfyuiPkgs.python3Packages.scikit-image
-                    comfyuiPkgs.python3Packages.ollama
-                    comfyuiPkgs.python3Packages.numba
-                  ]
-                  ++ extraPackages comfyuiPkgs.python3Packages;
-              });
-            in
-            {
-              # ComfyUI's launcher hard-codes its Python environment at build time.
-              postInstall = (old.postInstall or "") + ''
-                rm "$out/bin/comfyui"
-                makeBinaryWrapper ${lib.getExe pythonEnv} "$out/bin/comfyui" \
-                  --add-flag "$out/share/comfyui/main.py" \
-                  --unset NIX_PYTHONPATH \
-                  --unset PYTHONPATH
-              '';
-              passthru = old.passthru // {
-                inherit pythonEnv;
-              };
-            }
-          )
-        )
-        { };
       scriptRuntimeInputs = with pkgs; [
         coreutils
         curl
@@ -109,7 +85,17 @@ in
 
       services.comfyui = {
         enable = true;
-        package = comfyuiPackage;
+        package = comfyuiPkgs.comfyui;
+        extraPackages =
+          ps: with ps; [
+            comfyui-manager
+            color-matcher
+            opencv-python
+            soundfile
+            scikit-image
+            ollama
+            numba
+          ];
         inherit port;
         listen = [ "127.0.0.1" ];
         extraArgs = lib.mkForce [

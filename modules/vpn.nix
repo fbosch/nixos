@@ -57,7 +57,6 @@
 
           environment.systemPackages = with pkgs; [
             tailscale
-            proton-vpn
           ];
         };
       };

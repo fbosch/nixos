@@ -65,7 +65,6 @@ in
           p7zip
           killall
           nixfmt
-          freshfetch
           open
         ];
       };
