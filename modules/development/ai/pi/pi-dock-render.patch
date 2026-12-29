@@ -1,0 +1,30 @@
+diff --git a/packages/tui/src/tui-alt-screen.ts b/packages/tui/src/tui-alt-screen.ts
+--- a/packages/tui/src/tui-alt-screen.ts
++++ b/packages/tui/src/tui-alt-screen.ts
+@@ -1705 +1705,13 @@
+-	protected override doRender(): void {
++	/** Refresh the dock without rerendering an unchanged fullscreen transcript. */
++	requestDockRender(): void {
++		const layout = this.currentLayout;
++		const document = layout?.primaryScrollView?.children[0];
++		if (this.contentChanged || !this.layoutRoot || !layout || !document) return this.requestRender();
++		// Keep only the width-keyed transcript. A concurrent content request still invalidates it.
++		for (const component of layout.renderCache.keys()) {
++			if (component !== document) layout.renderCache.delete(component);
++		}
++		this.requestViewRender();
++	}
++
++	protected override doRender(): void {
+diff --git a/packages/tui/src/tui.ts b/packages/tui/src/tui.ts
+--- a/packages/tui/src/tui.ts
++++ b/packages/tui/src/tui.ts
+@@ -1495 +1495,7 @@
+-	private handleTerminalInput(data: string): void {
++	private handleTerminalInput(data: string): void {
++		// Fullscreen focus reports notify both the viewport and extensions, never the editor.
++		// The viewport normally consumes them before later listeners can pause animations.
++		if (this.mode === "fullscreen" && (data === "\x1b[I" || data === "\x1b[O")) {
++			for (const listener of this.inputListeners) listener(data);
++			return;
++		}

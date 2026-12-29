@@ -15,6 +15,7 @@ let
           ./pi-runtime-locks.patch
           ./pi-streaming-json.patch
           ./pi-tool-preview-render.patch
+          ./pi-dock-render.patch
           ./pi-markdown-streaming.patch
           ./pi-image-read.patch
           ./pi-model-executor.patch

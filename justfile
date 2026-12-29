@@ -117,6 +117,11 @@ ensure-nas-mount $share:
     fi
     printf '%s mounted at %s\n' "$source" "$mountpoint"
 
+# Measure rvn-pc package power and cooling at increasing CPU load (85°C cutoff)
+[group('diagnostics')]
+cpu-thermals:
+    sudo /run/current-system/sw/bin/python3 -I scripts/maintenance/cpu-thermals.py
+
 # Collect read-only Atticd and SQLite lock diagnostics from rvn-srv's repository clone
 [group('diagnostics')]
 atticd-diagnose $host='srv':
