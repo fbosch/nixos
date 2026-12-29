@@ -75,9 +75,16 @@ in
             ];
           });
           enableRenice = false;
-          settings.general = {
-            renice = 0;
-            ioprio = "off";
+          settings = {
+            general = {
+              renice = 0;
+              ioprio = "off";
+            };
+            # GameMode 1.8.2 defaults back to periodic pinning unless both are disabled.
+            cpu = {
+              pin_cores = "no";
+              park_cores = "no";
+            };
           };
         };
       };
