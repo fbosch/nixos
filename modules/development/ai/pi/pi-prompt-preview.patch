@@ -1,0 +1,50 @@
+diff --git a/packages/coding-agent/src/modes/interactive/interactive-mode.ts b/packages/coding-agent/src/modes/interactive/interactive-mode.ts
+--- a/packages/coding-agent/src/modes/interactive/interactive-mode.ts
++++ b/packages/coding-agent/src/modes/interactive/interactive-mode.ts
+@@ -594 +594,2 @@
+-	private pendingMessagesContainer: Container;
++	private submittedPrompt: Container | undefined;
++	private pendingMessagesContainer: Container;
+@@ -1420 +1421,1 @@
+-				await this.session.prompt(userInput);
++				await this.submitInteractivePrompt(userInput);
+@@ -1428 +1429,27 @@
+-	private async checkForPackageUpdates(): Promise<string[]> {
++	private async submitInteractivePrompt(text: string): Promise<void> {
++		if (text.startsWith("/") || text.startsWith("!")) return this.session.prompt(text);
++
++		// Optimistic output is UI-only: input hooks may transform or consume the submission.
++		const pending = new Container();
++		if (this.chatContainer.children.length) pending.addChild(new Spacer(1));
++		pending.addChild(new UserMessageComponent(
++			text, this.getMarkdownThemeWithSettings(), this.outputPad, this.getMarkdownTransformers(),
++		));
++		this.submittedPrompt = pending;
++		this.chatContainer.addChild(pending);
++		try {
++			this.ui.renderNow();
++			await this.session.prompt(text);
++		} catch (error) {
++			if (this.submittedPrompt === pending && !this.editor.getText()) this.editor.setText(text);
++			throw error;
++		} finally {
++			if (this.submittedPrompt === pending) {
++				this.chatContainer.removeChild(pending);
++				this.submittedPrompt = undefined;
++				this.ui.requestRender();
++			}
++		}
++	}
++
++	private async checkForPackageUpdates(): Promise<string[]> {
+@@ -2460 +2487,2 @@
+-		this.pendingMessagesContainer.clear();
++		this.submittedPrompt = undefined;
++		this.pendingMessagesContainer.clear();
+@@ -3771 +3799,5 @@
+-					this.addMessageToChat(event.message);
++					if (this.submittedPrompt) {
++						this.chatContainer.removeChild(this.submittedPrompt);
++						this.submittedPrompt = undefined;
++					}
++					this.addMessageToChat(event.message);

@@ -16,6 +16,7 @@ let
           ./pi-streaming-json.patch
           ./pi-tool-preview-render.patch
           ./pi-dock-render.patch
+          ./pi-prompt-preview.patch
           ./pi-markdown-streaming.patch
           ./pi-image-read.patch
           ./pi-model-executor.patch
