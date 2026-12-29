@@ -1,0 +1,20 @@
+diff --git a/daemon/gamemode-context.c b/daemon/gamemode-context.c
+--- a/daemon/gamemode-context.c
++++ b/daemon/gamemode-context.c
+@@ -420 +420,5 @@ static void game_mode_context_enter(GameModeContext *self)
+-	if (game_mode_set_governor(self, GAME_MODE_GOVERNOR_DESIRED) == 0) {
++	/* Staying in DEFAULT also prevents iGPU switching and governor restoration on exit. */
++	char desiredgov[CONFIG_VALUE_MAX] = { 0 };
++	config_get_desired_governor(self->config, desiredgov);
++	if (strcmp(desiredgov, "off") != 0 &&
++	    game_mode_set_governor(self, GAME_MODE_GOVERNOR_DESIRED) == 0) {
+diff --git a/daemon/gamemode-tests.c b/daemon/gamemode-tests.c
+--- a/daemon/gamemode-tests.c
++++ b/daemon/gamemode-tests.c
+@@ -336,2 +336,4 @@ static int run_cpu_governor_tests(struct GameModeConfig *config)
+-	/* Start gamemode */
+-	gamemode_request_start();
++	if (strcmp(desiredgov, "off") == 0)
++		strcpy(desiredgov, defaultgov);
++
++	gamemode_request_start();

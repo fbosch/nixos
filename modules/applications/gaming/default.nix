@@ -72,11 +72,14 @@ in
                 hash = "sha256-R/zcfLDCCnIeO05cYwK4GpY9QnHZeE+H5BX78LavuaE=";
               })
               ./gamemode-ioprio-off.patch
+              ./gamemode-governor-off.patch
             ];
           });
           enableRenice = false;
           settings = {
             general = {
+              # Hyprland's profile controller owns power transitions, not launcher lifetime.
+              desiredgov = "off";
               renice = 0;
               ioprio = "off";
             };
