@@ -2,6 +2,16 @@
   flake.modules.nixos."hosts/rvn-pc/platform" =
     { config, ... }:
     {
+      hardware.krakenX3.pumpCurve = [
+        { temperature = 25; duty = 45; }
+        { temperature = 30; duty = 50; }
+        { temperature = 35; duty = 60; }
+        { temperature = 38; duty = 70; }
+        { temperature = 40; duty = 80; }
+        { temperature = 45; duty = 100; }
+        { temperature = 50; duty = 100; }
+      ];
+
       services = {
         irqbalance.enable = true;
 
