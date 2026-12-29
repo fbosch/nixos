@@ -4,6 +4,19 @@ set -euo pipefail
 readonly gamemode_destination="com.feralinteractive.GameMode"
 readonly gamemode_path="/com/feralinteractive/GameMode"
 readonly budget=$((12 * 1024 * 1024 * 1024))
+is_gaming() {
+  [[ -f $1 ]] && jq -e '.resolved == "gaming"' "$1" >/dev/null
+}
+
+case $1 in
+  is-gaming) is_gaming "$2"; exit ;;
+  sync-profile)
+    action=stop
+    if is_gaming "$2"; then action=start; fi
+    exec systemctl --user "$action" gamemode-resource-policy.service
+    ;;
+esac
+
 readonly state="${RUNTIME_DIRECTORY:?}"
 declare -a manager=()
 declare -A wanted=()
@@ -17,17 +30,27 @@ protect() {
   [[ $previous =~ ^[0-9]+$ ]] || return 1
   (( previous < budget )) || return 0
 
-  # ExecStopPost must also be able to undo a partially applied policy.
-  printf '%s\n' "$previous" >"$state/$unit" || return 1
-  local -a properties=("MemoryLow=$budget")
+  local -a properties=("MemoryLow=$budget") restore=("MemoryLow=$previous")
   if [[ $unit == *.scope ]]; then
-    properties+=(CPUWeight=900 IOWeight=900)
+    # Launchers can outlive the gaming profile. Restore their scheduling weights too.
+    local key weight
+    for key in CPUWeight IOWeight; do
+      weight=$(systemctl --user show --property="$key" --value -- "$unit") || return 1
+      case $weight in
+        "[not set]" | 18446744073709551615) weight="" ;;
+      esac
+      restore+=("$key=$weight")
+      properties+=("$key=900")
+    done
   fi
+  # ExecStopPost must also be able to undo a partially applied policy.
+  printf '%s\n' "${restore[@]}" >"$state/$unit" || return 1
   systemctl "${manager[@]}" set-property --runtime -- "$unit" "${properties[@]}"
 }
 
 restore_unused() {
-  local file unit previous failed=0
+  local file unit failed=0
+  local -a previous
   for file in "$state"/*; do
     unit=${file##*/}
     [[ -z ${wanted[$unit]:-} ]] || continue
@@ -36,8 +59,8 @@ restore_unused() {
       rm -f -- "$file"
       continue
     fi
-    read -r previous <"$file"
-    if systemctl "${manager[@]}" set-property --runtime -- "$unit" "MemoryLow=$previous"; then
+    mapfile -t previous <"$file"
+    if systemctl "${manager[@]}" set-property --runtime -- "$unit" "${previous[@]}"; then
       rm -f -- "$file"
     else
       failed=1

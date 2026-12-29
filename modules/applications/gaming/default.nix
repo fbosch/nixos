@@ -9,6 +9,7 @@ in
     let
       uid = toString config.users.users.${username}.uid;
       parentUnit = "gamemode-memory-parents.service";
+      profileState = "%t/hypr-profiles/state.json";
       gamemodeResourcePolicy = pkgs.writeShellApplication {
         name = "gamemode-resource-policy";
         runtimeInputs = [
@@ -107,13 +108,33 @@ in
         };
       };
 
+      # profilectl atomically publishes the resolved profile, including manual overrides.
+      systemd.user.paths.gamemode-profile = {
+        wantedBy = [ "graphical-session.target" ];
+        partOf = [ "graphical-session.target" ];
+        unitConfig.ConditionUser = username;
+        pathConfig.PathChanged = profileState;
+      };
+
+      systemd.user.services.gamemode-profile = {
+        description = "Sync GameMode resource protection with the Hyprland profile";
+        wantedBy = [ "graphical-session.target" ];
+        partOf = [ "graphical-session.target" ];
+        after = [ "gamemode-profile.path" ];
+        unitConfig.ConditionUser = username;
+        serviceConfig = {
+          Type = "oneshot";
+          ExecStart = "${policy} sync-profile ${profileState}";
+        };
+      };
+
       systemd.user.services.gamemode-resource-policy = {
         description = "Apply resource protection to GameMode client scopes";
-        wantedBy = [ "graphical-session.target" ];
         partOf = [ "graphical-session.target" ];
         after = [ "gamemoded.service" ];
         unitConfig.ConditionUser = username;
         serviceConfig = {
+          ExecCondition = "${policy} is-gaming ${profileState}";
           RuntimeDirectory = "gamemode-resource-policy";
           RuntimeDirectoryMode = "0700";
           ExecStart = "${policy} monitor ${parentUnit}";
