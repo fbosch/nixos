@@ -1,20 +1,25 @@
-{ inputs, ... }:
+{ inputs, config, ... }:
+let
+  inherit (config.flake.meta.user) username;
+in
 {
   # NixOS module: Generic gaming system configuration
   flake.modules.nixos.gaming =
-    { pkgs, ... }:
+    { config, pkgs, ... }:
     let
+      uid = toString config.users.users.${username}.uid;
+      parentUnit = "gamemode-memory-parents.service";
       gamemodeResourcePolicy = pkgs.writeShellApplication {
         name = "gamemode-resource-policy";
         runtimeInputs = [
           pkgs.coreutils
-          pkgs.gnugrep
           pkgs.gnused
           pkgs.jq
           pkgs.systemd
         ];
         text = builtins.readFile ./gamemode-resource-policy.sh;
       };
+      policy = "${gamemodeResourcePolicy}/bin/gamemode-resource-policy";
 
       wowup-cf-wayland = pkgs.symlinkJoin {
         name = "wowup-cf-wayland";
@@ -76,12 +81,43 @@
         };
       };
 
+      # The user manager can only set MemoryLow below its delegation boundary.
+      security.polkit.extraConfig = ''
+        polkit.addRule(function(action, subject) {
+          if (action.id == "org.freedesktop.systemd1.manage-units" &&
+              action.lookup("unit") == ${builtins.toJSON parentUnit} &&
+              (action.lookup("verb") == "start" || action.lookup("verb") == "stop") &&
+              subject.user == ${builtins.toJSON username}) {
+            return polkit.Result.YES;
+          }
+        });
+      '';
+
+      systemd.services.gamemode-memory-parents = {
+        description = "Provide a shared GameMode memory budget to the desktop user manager";
+        bindsTo = [ "user@${uid}.service" ];
+        after = [ "user@${uid}.service" ];
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          RuntimeDirectory = "gamemode-memory-parents";
+          RuntimeDirectoryMode = "0700";
+          ExecStart = "${policy} protect-parents ${uid}";
+          ExecStopPost = "${policy} restore-parents";
+        };
+      };
+
       systemd.user.services.gamemode-resource-policy = {
         description = "Apply resource protection to GameMode client scopes";
         wantedBy = [ "graphical-session.target" ];
+        partOf = [ "graphical-session.target" ];
         after = [ "gamemoded.service" ];
+        unitConfig.ConditionUser = username;
         serviceConfig = {
-          ExecStart = "${gamemodeResourcePolicy}/bin/gamemode-resource-policy";
+          RuntimeDirectory = "gamemode-resource-policy";
+          RuntimeDirectoryMode = "0700";
+          ExecStart = "${policy} monitor ${parentUnit}";
+          ExecStopPost = "${policy} cleanup ${parentUnit}";
           Restart = "on-failure";
           RestartSec = 1;
         };
