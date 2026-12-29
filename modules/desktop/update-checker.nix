@@ -8,72 +8,88 @@
     let
       flakeCheckScript = pkgs.writeShellScriptBin "flake-check-updates" ''
         set -euo pipefail
+        export PATH=${pkgs.coreutils}/bin:${pkgs.jq}/bin:$PATH
+        cache_dir="''${XDG_CACHE_HOME:-$HOME/.cache}"
+        cache="$cache_dir/flake-updates.json"
+        flake="''${1:-$HOME/nixos}"
+        lock="$flake/flake.lock"
+        mkdir -p "$cache_dir"
 
-        CACHE_DIR="''${XDG_CACHE_HOME:-$HOME/.cache}"
-        CACHE_FILE="$CACHE_DIR/flake-updates.json"
-        FLATPAK_CACHE_FILE="$CACHE_DIR/flatpak-updates.json"
-        FLAKE_PATH="''${1:-$HOME/nixos}"
-
-        ${pkgs.coreutils}/bin/mkdir -p "$CACHE_DIR"
-        if [ ! -f "$FLAKE_PATH/flake.lock" ]; then
-          echo "flake-check-updates: no flake.lock found at $FLAKE_PATH" >&2
-          exit 1
+        fingerprint() {
+          sha256sum "$lock" "$flake/flake.nix" | sha256sum | cut -d' ' -f1
+        }
+        key=$(fingerprint)
+        # Allow for timer jitter without skipping the next six-hour slot.
+        if [[ ''${2:-} == --automatic && -f $cache ]] &&
+          jq -e --arg key "$key" '
+            .fingerprint == $key and (.updates | length) == .count and
+            (now - .checkedAt | . >= 0 and . < 19800)
+          ' "$cache" >/dev/null; then
+          exit 0
         fi
 
-        UPDATES_JSON="[]"
-        while IFS= read -r name; do
-          current_rev=$(${pkgs.jq}/bin/jq -r --arg name "$name" '
-            .nodes as $nodes
-            | .nodes.root.inputs[$name] as $node_name
-            | $nodes[$node_name].locked.rev // ""
-          ' "$FLAKE_PATH/flake.lock")
-          [ -n "$current_rev" ] || continue
-
-          candidate_lock=$(${pkgs.coreutils}/bin/mktemp "$CACHE_DIR/flake-update-lock.XXXXXX")
-          if ! ${pkgs.coreutils}/bin/timeout 60s ${pkgs.nix}/bin/nix flake update "$name" \
-            --flake "$FLAKE_PATH" \
-            --reference-lock-file "$FLAKE_PATH/flake.lock" \
-            --output-lock-file "$candidate_lock" \
-            >/dev/null 2>&1
-          then
-            ${pkgs.coreutils}/bin/rm -f "$candidate_lock"
-            continue
-          fi
-
-          new_rev=$(${pkgs.jq}/bin/jq -r --arg name "$name" '
-            .nodes as $nodes
-            | .nodes.root.inputs[$name] as $node_name
-            | $nodes[$node_name].locked.rev // ""
-          ' "$candidate_lock")
-          ${pkgs.coreutils}/bin/rm -f "$candidate_lock"
-
-          [ -n "$new_rev" ] && [ "$new_rev" != "$current_rev" ] || continue
-
-          update=$(${pkgs.jq}/bin/jq -n \
-            --arg name "$name" \
-            --arg currentRev "$current_rev" \
-            --arg currentShort "''${current_rev:0:7}" \
-            --arg newRev "$new_rev" \
-            --arg newShort "''${new_rev:0:7}" \
-            '{name: $name, currentRev: $currentRev, currentShort: $currentShort, newRev: $newRev, newShort: $newShort}')
-          UPDATES_JSON=$(printf '%s' "$UPDATES_JSON" | ${pkgs.jq}/bin/jq --argjson update "$update" '. + [$update]')
-        done < <(${pkgs.jq}/bin/jq -r '
-          .nodes.root.inputs
-          | to_entries[]
+        work=$(mktemp -d "$cache_dir/flake-check.XXXXXX")
+        trap 'rm -rf "$work"' EXIT
+        jq -r '
+          .nodes as $nodes | .nodes.root.inputs | to_entries[]
           | select(.value | type == "string")
-          | .key
-        ' "$FLAKE_PATH/flake.lock")
+          | select($nodes[.value].locked.rev != null) | .key
+        ' "$lock" > "$work/inputs"
+        mapfile -t inputs < "$work/inputs"
 
-        timestamp=$(${pkgs.coreutils}/bin/date -Iseconds)
-        cache_tmp=$(${pkgs.coreutils}/bin/mktemp "$CACHE_DIR/flake-updates.json.XXXXXX")
-        ${pkgs.jq}/bin/jq -n \
-          --argjson updates "$UPDATES_JSON" \
-          --arg timestamp "$timestamp" \
-          '{count: ($updates | length), updates: $updates, timestamp: $timestamp}' \
-          > "$cache_tmp"
-        ${pkgs.coreutils}/bin/mv "$cache_tmp" "$CACHE_FILE"
+        check() {
+          local limit=$1
+          shift
+          rm -f "$work/candidate"
+          timeout "$limit" ${pkgs.nix}/bin/nix flake update "$@" \
+            --flake "$flake" --reference-lock-file "$lock" \
+            --output-lock-file "$work/candidate" >/dev/null || return 1
+          jq -n --slurpfile old "$lock" --slurpfile new "$work/candidate" '
+            def rev($graph; $name):
+              $graph.nodes as $nodes | $nodes[$nodes.root.inputs[$name]].locked.rev;
+            $ARGS.positional[] as $name
+            | rev($old[0]; $name) as $currentRev
+            | rev($new[0]; $name) as $newRev
+            | select($newRev != null and $newRev != $currentRev)
+            | {name: $name, $currentRev, currentShort: $currentRev[:7],
+               $newRev, newShort: $newRev[:7]}
+          ' --args "$@"
+        }
 
+        # An empty argument list would update every input.
+        : > "$work/updates"
+        complete=true
+        if (( ''${#inputs[@]} )) && ! check 180s "''${inputs[@]}" > "$work/updates"; then
+          : > "$work/updates"
+          succeeded=0
+          for name in "''${inputs[@]}"; do
+            if check 60s "$name" > "$work/one"; then
+              cat "$work/one" >> "$work/updates"
+              ((succeeded += 1))
+            else
+              echo "Failed to check $name" >&2
+              complete=false
+            fi
+          done
+          (( succeeded > 0 )) || exit 1
+        fi
+
+        [[ $(fingerprint) == "$key" ]] || exit 1
+        jq -s --arg timestamp "$(date -Iseconds)" --arg fingerprint "$key" \
+          --argjson complete "$complete" '
+          {count: length, updates: ., $timestamp, checkedAt: now,
+           fingerprint: (if $complete then $fingerprint else null end)}
+        ' "$work/updates" > "$work/cache"
+        mv "$work/cache" "$cache"
+      '';
+
+      flatpakCheckScript = pkgs.writeShellScriptBin "flatpak-check-updates" ''
+        set -euo pipefail
+        CACHE_DIR="''${XDG_CACHE_HOME:-$HOME/.cache}"
+        FLATPAK_CACHE_FILE="$CACHE_DIR/flatpak-updates.json"
+        ${pkgs.coreutils}/bin/mkdir -p "$CACHE_DIR"
         FLATPAK_JSON="[]"
+        available=$(${pkgs.flatpak}/bin/flatpak remote-ls --app --updates --columns=application,version,branch)
         while IFS=$'\t' read -r app version branch; do
           [ -n "$app" ] || continue
           current_version=$(${pkgs.flatpak}/bin/flatpak info --show-version "$app" 2>/dev/null || true)
@@ -84,8 +100,9 @@
             --arg branch "$branch" \
             '{app: $app, currentVersion: $currentVersion, newVersion: $newVersion, branch: $branch}')
           FLATPAK_JSON=$(printf '%s' "$FLATPAK_JSON" | ${pkgs.jq}/bin/jq --argjson update "$update" '. + [$update]')
-        done < <(${pkgs.flatpak}/bin/flatpak remote-ls --app --updates --columns=application,version,branch 2>/dev/null || true)
+        done <<< "$available"
 
+        timestamp=$(${pkgs.coreutils}/bin/date -Iseconds)
         flatpak_cache_tmp=$(${pkgs.coreutils}/bin/mktemp "$CACHE_DIR/flatpak-updates.json.XXXXXX")
         ${pkgs.jq}/bin/jq -n \
           --argjson updates "$FLATPAK_JSON" \
@@ -94,65 +111,51 @@
           > "$flatpak_cache_tmp"
         ${pkgs.coreutils}/bin/mv "$flatpak_cache_tmp" "$FLATPAK_CACHE_FILE"
       '';
+
+      checkerService = description: command: {
+        Unit.Description = description;
+        Service = {
+          Type = "oneshot";
+          ExecStart = command;
+          Nice = 19;
+          CPUWeight = 10;
+          IOSchedulingClass = "idle";
+          IOWeight = 10;
+          PrivateTmp = true;
+        };
+      };
+
+      checkerTimer = schedule: {
+        Timer = {
+          OnCalendar = schedule;
+          OnBootSec = "5min";
+          Persistent = true;
+          RandomizedDelaySec = "10min";
+        };
+        Install.WantedBy = [ "timers.target" ];
+      };
     in
     {
       home.packages = [ flakeCheckScript ];
 
       # Flatpak reconciliation may replace installed versions during activation.
-      home.activation.flakeUpdatesCache = lib.hm.dag.entryAfter [ "flatpak-managed-install" ] ''
-        if [ -n "''${DRY_RUN:-}" ]; then
-          echo "Would refresh update caches"
-        else
-          ${pkgs.coreutils}/bin/rm -f \
-            "''${XDG_CACHE_HOME:-$HOME/.cache}/flake-updates.json" \
-            "''${XDG_CACHE_HOME:-$HOME/.cache}/flatpak-updates.json"
-          if [ -n "''${XDG_RUNTIME_DIR:-}" ] && [ -S "$XDG_RUNTIME_DIR/bus" ]; then
-            ${pkgs.systemd}/bin/systemctl --user start --no-block flake-update-checker.service
-          else
-            echo "User systemd manager unavailable; the timer will refresh update caches after login."
-          fi
+      home.activation.flakeUpdatesCache = lib.hm.dag.entryAfter [ "flatpak-managed-install" "reloadSystemd" ] ''
+        if [ -z "''${DRY_RUN:-}" ] && [ -S "''${XDG_RUNTIME_DIR:-}/bus" ]; then
+          ${pkgs.systemd}/bin/systemctl --user start --no-block \
+            flake-update-checker.service flatpak-update-checker.service
         fi
       '';
 
-      # Systemd service to check for flake updates
-      systemd.user.services.flake-update-checker = {
-        Unit = {
-          Description = "Check for available NixOS flake updates";
+      systemd.user = {
+        services = {
+          flake-update-checker = checkerService "Check for available NixOS flake updates"
+            "${flakeCheckScript}/bin/flake-check-updates ${config.home.homeDirectory}/nixos --automatic";
+          flatpak-update-checker = checkerService "Check for available Flatpak updates"
+            "${flatpakCheckScript}/bin/flatpak-check-updates";
         };
-
-        Service = {
-          Type = "oneshot";
-          ExecStart = "${flakeCheckScript}/bin/flake-check-updates ${config.home.homeDirectory}/nixos";
-          Nice = 19;
-          CPUWeight = 10;
-          IOSchedulingClass = "idle";
-          IOWeight = 10;
-          # Run in a sandbox-like environment
-          PrivateTmp = true;
-          # Continue even if check fails
-          SuccessExitStatus = "0 1";
-        };
-      };
-
-      # Systemd timer to run the checker periodically
-      systemd.user.timers.flake-update-checker = {
-        Unit = {
-          Description = "Timer for flake update checker";
-        };
-
-        Timer = {
-          # Run every hour
-          OnCalendar = "hourly";
-          # Run 5 minutes after boot
-          OnBootSec = "5min";
-          # If the timer missed a run (system was off), run it on next boot
-          Persistent = true;
-          # Randomize start time by up to 10 minutes to avoid load spikes
-          RandomizedDelaySec = "10min";
-        };
-
-        Install = {
-          WantedBy = [ "timers.target" ];
+        timers = {
+          flake-update-checker = checkerTimer "*-*-* 00/6:00:00";
+          flatpak-update-checker = checkerTimer "hourly";
         };
       };
     };
