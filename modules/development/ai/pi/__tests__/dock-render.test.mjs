@@ -12,7 +12,7 @@ function fixture(t) {
   const terminal = {
     rows: 10, columns: 60,
     start(input) { this.input = input; },
-    write() {}, hideCursor() {}, showCursor() {}, stop() {},
+    write(data) { this.output = data; }, hideCursor() {}, showCursor() {}, stop() {},
   };
   const ui = new TuiAltScreen(terminal);
   const blank = { render: () => [], invalidate() {} };
@@ -26,6 +26,36 @@ function fixture(t) {
   ui.doRender();
   return { ui, terminal, editor, state };
 }
+
+test("a gutter color change writes just the rail; prompt edits still repaint the row", (t) => {
+  const { ui, terminal, editor } = fixture(t);
+  let rgb = "75;87;89";
+  let prompt = " æøå 🚀 e\u0301";
+  const side = () => `\x1b[48;2;${rgb}m \x1b[0m`;
+  const bottom = () => `\x1b[38;2;${rgb}m▀\x1b[39m`;
+  editor.render = () => [side() + "\x1b[48;2;34;34;34m" + prompt, bottom() + "\x1b[38;2;34;34;34m▀▀▀"];
+  ui.requestRender();
+  ui.doRender();
+  rgb = "132;169;174";
+  ui.requestDockRender();
+  ui.doRender();
+  assert.ok(terminal.output.includes(side()));
+  assert.ok(terminal.output.includes(bottom()));
+  assert.ok(!terminal.output.includes("\x1b[2K"));
+  assert.ok(!terminal.output.includes(prompt));
+  assert.ok(ui.getScreenLines().some(line => line.includes(prompt)));
+
+  prompt = " edited";
+  ui.requestDockRender();
+  ui.doRender();
+  assert.ok(terminal.output.includes("\x1b[2K" + side()));
+  assert.ok(terminal.output.includes(prompt));
+  terminal.columns = 44;
+  rgb = "75;87;89";
+  ui.requestDockRender();
+  ui.doRender();
+  assert.ok(terminal.output.includes("\x1b[2K" + bottom()));
+});
 
 test("dock animation reuses the transcript but never hides concurrent content or resize", (t) => {
   const { ui, terminal, state } = fixture(t);

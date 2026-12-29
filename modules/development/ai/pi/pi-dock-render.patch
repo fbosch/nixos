@@ -16,6 +16,24 @@ diff --git a/packages/tui/src/tui-alt-screen.ts b/packages/tui/src/tui-alt-scree
 +	}
 +
 +	protected override doRender(): void {
+@@ -1797 +1809,16 @@
+-				buffer += `\x1b[${row + 1};1H\x1b[2K${preparedKittyScreen.lines[row] ?? ""}`;
++				const line = preparedKittyScreen.lines[row] ?? "";
++				buffer += `\x1b[${row + 1};1H`;
++				if (reusableOutput && !redrawImages) {
++					// Only repaint a self-resetting rail cell when the rest of the row is byte-identical.
++					const rail = line.startsWith("\x1b[48;")
++						? /^\x1b\[48;2;\d+;\d+;\d+m \x1b\[0m(?=(?:\x1b\[[\d;]+m)+ )/
++						: /^\x1b\[38;2;\d+;\d+;\d+m▀\x1b\[39m(?=\x1b\[38;2;\d+;\d+;\d+m▀)/;
++					const previous = this.previousScreen[row] ?? "";
++					const nextCell = rail.exec(line)?.[0];
++					const oldCell = nextCell && rail.exec(previous)?.[0];
++					if (oldCell && nextCell && line.slice(nextCell.length) === previous.slice(oldCell.length)) {
++						buffer += nextCell;
++						continue;
++					}
++				}
++				buffer += `\x1b[2K${line}`;
 diff --git a/packages/tui/src/tui.ts b/packages/tui/src/tui.ts
 --- a/packages/tui/src/tui.ts
 +++ b/packages/tui/src/tui.ts
