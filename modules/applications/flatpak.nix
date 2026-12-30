@@ -1,7 +1,6 @@
 { inputs, ... }:
 {
   flake.modules.nixos.applications = {
-    imports = [ inputs.flatpaks.nixosModules.nix-flatpak ];
     services.flatpak.enable = true;
   };
   flake.modules.homeManager.applications = { lib, ... }: {

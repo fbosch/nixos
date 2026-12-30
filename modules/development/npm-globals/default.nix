@@ -178,6 +178,10 @@
         activation.installNpmGlobalPackages = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
           if [ -n "''${oldGenPath:-}" ] && [ "''${oldGenPath}" = "''${newGenPath:-}" ]; then
             echo "Home Manager generation unchanged, skipping npm global update"
+          ${lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+            elif ! ${pkgs.systemd}/bin/systemctl --user show --property=Version --value >/dev/null 2>&1; then
+              echo "User systemd manager unavailable; deferring npm global update until login"
+          ''}
           else
             ${installEnv "${config.home.homeDirectory}/nixos/modules/development/npm-globals/pnpm-lock.yaml"}
             export PNPM_GLOBALS_ACTIVATION=1

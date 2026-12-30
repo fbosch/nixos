@@ -91,14 +91,6 @@ if [ "${PNPM_GLOBALS_ACTIVATION:-0}" = 1 ] &&
   exit 0
 fi
 
-# Do not block boot/login path. Boot-time Home Manager activation runs
-# without a user service manager; defer npm global updates on Linux
-# until the user systemd instance is ready.
-if command -v systemctl >/dev/null 2>&1 && ! systemctl --user show-environment >/dev/null 2>&1; then
-  echo "User systemd daemon not running, skipping npm global update during boot activation"
-  exit 0
-fi
-
 # Wait for DNS/network before trying npm registry operations.
 resolve_host() {
   if command -v getent >/dev/null 2>&1; then

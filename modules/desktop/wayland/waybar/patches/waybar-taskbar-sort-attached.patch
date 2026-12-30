@@ -1,0 +1,13 @@
+--- a/src/modules/wlr/taskbar.cpp
++++ b/src/modules/wlr/taskbar.cpp
+@@ -868,4 +868,8 @@
+-    for (unsigned long i = 0; i < tasks_.size(); i++) {
+-      move_button(tasks_[i]->button, i);
++    // Tasks on other outputs have no button in this box and consume no position.
++    int position = 0;
++    for (const auto& task : tasks_) {
++      if (task->button.get_parent() == &box_) {
++        move_button(task->button, position++);
++      }
+     }
+   }
