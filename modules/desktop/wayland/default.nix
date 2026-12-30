@@ -6,23 +6,6 @@ _:
       systemd = {
         user = {
           services = {
-            cliphist = {
-              Unit = {
-                Description = "Clipboard history service for Wayland";
-                PartOf = [ "graphical-session.target" ];
-                After = [ "graphical-session.target" ];
-              };
-
-              Service = {
-                ExecStart = "${pkgs.wl-clipboard}/bin/wl-paste --watch ${pkgs.cliphist}/bin/cliphist store";
-                Restart = "on-failure";
-              };
-
-              Install = {
-                WantedBy = [ "graphical-session.target" ];
-              };
-            };
-
             wl-clip-persist = {
               Unit = {
                 Description = "Persist Wayland clipboard after programs exit";

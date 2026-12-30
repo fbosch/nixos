@@ -17,7 +17,6 @@
       xclip
       xsel
       autocutsel
-      cliphist
       wl-clip-persist
       wl-clipboard
       wtype
