@@ -6,82 +6,13 @@
     , ...
     }:
     let
-      flakeCheckScript = pkgs.writeShellScriptBin "flake-check-updates" ''
-        set -euo pipefail
-        export PATH=${pkgs.coreutils}/bin:${pkgs.jq}/bin:$PATH
-        cache_dir="''${XDG_CACHE_HOME:-$HOME/.cache}"
-        cache="$cache_dir/flake-updates.json"
-        flake="''${1:-$HOME/nixos}"
-        lock="$flake/flake.lock"
-        mkdir -p "$cache_dir"
-
-        fingerprint() {
-          sha256sum "$lock" "$flake/flake.nix" | sha256sum | cut -d' ' -f1
-        }
-        key=$(fingerprint)
-        # Allow for timer jitter without skipping the next six-hour slot.
-        if [[ ''${2:-} == --automatic && -f $cache ]] &&
-          jq -e --arg key "$key" '
-            .fingerprint == $key and (.updates | length) == .count and
-            (now - .checkedAt | . >= 0 and . < 19800)
-          ' "$cache" >/dev/null; then
-          exit 0
-        fi
-
-        work=$(mktemp -d "$cache_dir/flake-check.XXXXXX")
-        trap 'rm -rf "$work"' EXIT
-        jq -r '
-          .nodes as $nodes | .nodes.root.inputs | to_entries[]
-          | select(.value | type == "string")
-          | select($nodes[.value].locked.rev != null) | .key
-        ' "$lock" > "$work/inputs"
-        mapfile -t inputs < "$work/inputs"
-
-        check() {
-          local limit=$1
-          shift
-          rm -f "$work/candidate"
-          timeout "$limit" ${pkgs.nix}/bin/nix flake update "$@" \
-            --flake "$flake" --reference-lock-file "$lock" \
-            --output-lock-file "$work/candidate" >/dev/null || return 1
-          jq -n --slurpfile old "$lock" --slurpfile new "$work/candidate" '
-            def rev($graph; $name):
-              $graph.nodes as $nodes | $nodes[$nodes.root.inputs[$name]].locked.rev;
-            $ARGS.positional[] as $name
-            | rev($old[0]; $name) as $currentRev
-            | rev($new[0]; $name) as $newRev
-            | select($newRev != null and $newRev != $currentRev)
-            | {name: $name, $currentRev, currentShort: $currentRev[:7],
-               $newRev, newShort: $newRev[:7]}
-          ' --args "$@"
-        }
-
-        # An empty argument list would update every input.
-        : > "$work/updates"
-        complete=true
-        if (( ''${#inputs[@]} )) && ! check 180s "''${inputs[@]}" > "$work/updates"; then
-          : > "$work/updates"
-          succeeded=0
-          for name in "''${inputs[@]}"; do
-            if check 60s "$name" > "$work/one"; then
-              cat "$work/one" >> "$work/updates"
-              ((succeeded += 1))
-            else
-              echo "Failed to check $name" >&2
-              complete=false
-            fi
-          done
-          (( succeeded > 0 )) || exit 1
-        fi
-
-        [[ $(fingerprint) == "$key" ]] || exit 1
-        jq -s --arg timestamp "$(date -Iseconds)" --arg fingerprint "$key" \
-          --argjson complete "$complete" '
-          {count: length, updates: ., $timestamp, checkedAt: now,
-           fingerprint: (if $complete then $fingerprint else null end)}
-        ' "$work/updates" > "$work/cache"
-        mv "$work/cache" "$cache"
-      '';
+      flakeCheckScript = pkgs.writeShellApplication {
+        name = "flake-check-updates";
+        runtimeInputs = [ pkgs.git pkgs.curl pkgs.nix ];
+        text = ''
+          exec ${pkgs.python3}/bin/python3 -I ${./check_updates.py} "$@"
+        '';
+      };
 
       flatpakCheckScript = pkgs.writeShellScriptBin "flatpak-check-updates" ''
         set -euo pipefail

@@ -89,7 +89,7 @@ in
       "applications/browsers/zen/default.nix"
       "applications/gaming/steam/theme.nix"
       "applications/windows.nix"
-      "desktop/update-checker.nix"
+      "desktop/update-checker/default.nix"
       "desktop/wayland/ags.nix"
       "dotfiles.nix"
     ];
