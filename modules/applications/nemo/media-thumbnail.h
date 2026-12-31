@@ -14,7 +14,9 @@
 // factory.
 static GdkPixbuf *media_thumbnail(const char *uri, const char *mime) {
   char tag;
-  if (g_strcmp0(mime, "image/jpeg") == 0)
+  if (g_strcmp0(mime, "image/png") == 0)
+    tag = 'P';
+  else if (g_strcmp0(mime, "image/jpeg") == 0)
     tag = 'J';
   else if (g_strcmp0(mime, "image/heic") == 0 ||
            g_strcmp0(mime, "image/heif") == 0)
@@ -40,12 +42,16 @@ static GdkPixbuf *media_thumbnail(const char *uri, const char *mime) {
     return NULL;
 
   struct sockaddr_un addr = {.sun_family = AF_UNIX};
+  // A 256-square RGBA response exceeds the default Unix packet size.
+  gboolean png = tag == 'P';
+  const char *endpoint = png ? "nemo-png.sock" : "nemo-media.sock";
   g_autofree char *name =
-      g_build_filename(g_get_user_runtime_dir(), "nemo-media.sock", NULL);
+      g_build_filename(g_get_user_runtime_dir(), endpoint, NULL);
   if (g_strlcpy(addr.sun_path, name, sizeof addr.sun_path) >=
       sizeof addr.sun_path)
     return NULL;
-  g_autofd int sock = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+  int type = png ? SOCK_STREAM : SOCK_SEQPACKET;
+  g_autofd int sock = socket(AF_UNIX, type | SOCK_CLOEXEC, 0);
   struct timeval timeout = {.tv_sec = 2};
   if (sock < 0 ||
       setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout) ||
@@ -71,20 +77,24 @@ static GdkPixbuf *media_thumbnail(const char *uri, const char *mime) {
     return NULL;
 
   // Never run an image decoder in Nemo on a response from the media sandbox.
-  const gsize limit = 4 + 256 * 256 * 3;
+  int header = png ? 5 : 4;
+  const gsize limit = header + 256 * 256 * (png ? 4 : 3);
   g_autofree guint8 *reply = g_malloc(limit);
-  ssize_t n = recv(sock, reply, limit, MSG_TRUNC);
-  if (n < 4 || n > (ssize_t)limit)
+  ssize_t n = recv(sock, reply, limit, png ? MSG_WAITALL : MSG_TRUNC);
+  if (n < header || n > (ssize_t)limit)
     return NULL;
   int w = reply[0] * 256 + reply[1], h = reply[2] * 256 + reply[3];
-  if (!w || !h || w > 256 || h > 256 || n != 4 + w * h * 3)
+  int channels = png ? reply[4] : 3;
+  if (!w || !h || w > 256 || h > 256 || (channels != 3 && channels != 4) ||
+      n != header + w * h * channels)
     return NULL;
-  GdkPixbuf *pixbuf = gdk_pixbuf_new(GDK_COLORSPACE_RGB, FALSE, 8, w, h);
+  GdkPixbuf *pixbuf =
+      gdk_pixbuf_new(GDK_COLORSPACE_RGB, channels == 4, 8, w, h);
   if (pixbuf) {
     for (int y = 0; y < h; y++)
       memcpy(gdk_pixbuf_get_pixels(pixbuf) +
                  y * gdk_pixbuf_get_rowstride(pixbuf),
-             reply + 4 + y * w * 3, w * 3);
+             reply + header + y * w * channels, w * channels);
   }
   return pixbuf;
 }

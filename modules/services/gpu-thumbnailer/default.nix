@@ -32,6 +32,33 @@
     in
     {
       systemd.user = {
+        sockets.png-thumbnailer = {
+          description = "Nemo PNG thumbnail requests";
+          wantedBy = [ "sockets.target" ];
+          socketConfig = {
+            ListenStream = "%t/nemo-png.sock";
+            SocketMode = "0600";
+            Backlog = 8;
+            RemoveOnStop = true;
+          };
+        };
+        services.png-thumbnailer = {
+          description = "On-demand Nemo PNG thumbnails";
+          serviceConfig = {
+            ExecStart = pkgs.writeShellScript "png-thumbnailer-sandbox" ''
+              exec ${pkgs.bubblewrap}/bin/bwrap \
+                --unshare-all --unshare-user --disable-userns --die-with-parent \
+                --clearenv --ro-bind /nix/store /nix/store --proc /proc --dev /dev \
+                ${pkgs.local.nemo-png-thumbnailer}/bin/nemo-png-thumbnailer
+            '';
+            NoNewPrivileges = true;
+            Nice = 10;
+            MemoryMax = "640M";
+            TasksMax = 12;
+            LimitCORE = 0;
+            UMask = "0077";
+          };
+        };
         sockets.gpu-thumbnailer = {
           description = "Nemo media thumbnail requests";
           wantedBy = [ "sockets.target" ];

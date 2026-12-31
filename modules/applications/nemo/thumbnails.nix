@@ -55,7 +55,8 @@
           trap 'rm -f "$tmp"' EXIT
 
           ${rpgMakerImageDecrypter}/bin/rpg-maker-image-decrypter "$input" "$tmp"
-          gdk-pixbuf-thumbnailer -s "$size" "$tmp" "$output"
+          ${pkgs.local.nemo-png-thumbnailer}/bin/nemo-png-thumbnailer "$size" "$tmp" "$output" ||
+            gdk-pixbuf-thumbnailer -s "$size" "$tmp" "$output"
         '';
       };
       blpThumbnailer = pkgs.writeShellApplication {
