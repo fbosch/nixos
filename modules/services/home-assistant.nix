@@ -35,12 +35,13 @@
               packageOverrides = self: super: {
                 pyicloud = super.pyicloud.overrideAttrs (old: {
                   nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [ self.pytest-timeout ];
+                  # Both Reminders CLI tests can exceed 30 seconds on rvn-srv.
                   postPatch = (old.postPatch or "") + ''
                     substituteInPlace tests/test_cmdline.py \
-                      --replace-fail '@pytest.mark.timeout(10)' '@pytest.mark.timeout(30)'
+                      --replace-fail '@pytest.mark.timeout(10)' '@pytest.mark.timeout(120)' \
+                      --replace-fail 'def test_reminders_core_commands(' $'@pytest.mark.timeout(120)\ndef test_reminders_core_commands('
                   '';
                   # The upstream suite writes pytest cache files under the read-only source tree.
-                  # Its reminders subgroup test also needs a longer per-test timeout on this host.
                   pytestFlags = (old.pytestFlags or [ ]) ++ [
                     "-p"
                     "no:cacheprovider"
