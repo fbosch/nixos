@@ -101,13 +101,20 @@ in
             trusted-public-keys = [ cfg.publicKey ];
           })
           (lib.mkIf cfg.watchStore.enable {
+            # Attic queries the local daemon for the closure before pushing it.
+            allowed-users = [ "attic-upload" ];
             post-build-hook = "${postBuildHook}/bin/attic-post-build-hook";
           })
         ];
 
+        systemd.paths.attic-upload = lib.mkIf cfg.watchStore.enable {
+          description = "Watch for newly queued Attic uploads";
+          wantedBy = [ "startup-policy-app-attic.target" ];
+          pathConfig.PathExistsGlob = "${queueDir}/build-*.paths";
+        };
+
         systemd.services.attic-upload = lib.mkIf cfg.watchStore.enable {
           description = "Upload Nix build outputs to Attic";
-          wantedBy = [ "multi-user.target" ];
           after = [ "network-online.target" ];
           wants = [ "network-online.target" ];
           environment.XDG_CONFIG_HOME = "${queueDir}/config";
@@ -116,8 +123,8 @@ in
             StateDirectory = "attic-upload";
             StateDirectoryMode = "0750";
             LoadCredential = [ "attic-admin-token:${tokenFile}" ];
-            Restart = "always";
-            RestartSec = "10s";
+            Restart = "on-failure";
+            RestartSec = "30s";
             Nice = 19;
             CPUWeight = 10;
             CPUQuota = "20%";
