@@ -501,8 +501,6 @@ void main() {
         if (renderData.damage.empty() || data.borderSize < 1)
             return;
 
-        const auto framebufferTexture = renderData.currentFB->getTexture();
-
         CBox innerBox = data.box;
         renderData.renderModif.applyToBox(innerBox);
 
@@ -513,6 +511,13 @@ void main() {
         box.expand(scaledBorderSize);
         const auto rounding = std::clamp<double>(data.round > 0 ? data.round + scaledBorderSize : 0, 0, std::min(box.width, box.height) / 2);
         const auto outerRounding = data.outerRound == -1 ? rounding : std::clamp<double>(data.outerRound, 0, std::min(box.width, box.height) / 2);
+        CRegion borderRegion = renderData.damage.copy().intersect(box);
+        borderRegion.subtract(innerBox.copy().expand(-scaledBorderSize - std::max(rounding, outerRounding)));
+        if (renderData.clipBox.width != 0 && renderData.clipBox.height != 0)
+            borderRegion.intersect(renderData.clipBox);
+        if (borderRegion.empty())
+            return;
+
         const auto matrix = g_pHyprRenderer->projectBoxToTarget(ctx, box);
 
         const auto previousBlend = Render::GL::g_pHyprOpenGL->blendEnabled();
@@ -541,16 +546,11 @@ void main() {
         shader->setUniformInt(SHADER_GRADIENT_LENGTH, static_cast<int>(colorCount));
         shader->setUniformFloat(SHADER_ANGLE, normalizedGradientAngle(color.m_angle));
 
-        CRegion borderRegion = renderData.damage.copy().intersect(box);
-        borderRegion.subtract(innerBox.copy().expand(-scaledBorderSize - std::max(rounding, outerRounding)));
-        if (renderData.clipBox.width != 0 && renderData.clipBox.height != 0)
-            borderRegion.intersect(renderData.clipBox);
-
         if (g_framebufferFetchMode == eFramebufferFetchMode::NON_COHERENT)
             g_framebufferFetchBarrier();
         else if (g_framebufferFetchMode == eFramebufferFetchMode::TEXTURE_BARRIER) {
             Render::GL::g_pHyprOpenGL->setActiveTexture(GL_TEXTURE0);
-            framebufferTexture->bind();
+            renderData.currentFB->getTexture()->bind();
             shader->setUniformInt(SHADER_TEX, 0);
             // NV_texture_barrier permits one same-texel fetch and write per fragment after this barrier.
             g_textureBarrier();
@@ -726,9 +726,14 @@ void main() {
             if (!window)
                 return;
 
-            damageEntire();
-            m_lastWindowPos  = window->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
-            m_lastWindowSize = window->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+            const auto position = window->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+            const auto size     = window->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+            const bool moved    = position != m_lastWindowPos || size != m_lastWindowSize;
+
+            if (moved)
+                damageEntire();
+            m_lastWindowPos  = position;
+            m_lastWindowSize = size;
             damageEntire();
         }
 
@@ -743,7 +748,15 @@ void main() {
             CBox windowBox = {m_lastWindowPos.x, m_lastWindowPos.y, m_lastWindowSize.x, m_lastWindowSize.y};
             windowBox.translate(workspaceOffset + window->presentation().floatingOffset());
 
-            g_pHyprRenderer->damageBox(windowBox);
+            // Include the previous keyline on style changes, plus padding for
+            // antialiasing and fractional scaling, as in CHyprBorderDecoration.
+            const auto depth = inset() + thickness() + std::ceil(window->presentation().rounding());
+            const auto band  = std::max<double>(depth, std::exchange(m_lastDepth, depth));
+            CRegion    damage(windowBox);
+            if (windowBox.width > 2 * band && windowBox.height > 2 * band)
+                damage.subtract(windowBox.copy().expand(-band));
+            damage.expand(2);
+            g_pHyprRenderer->damageRegion(damage);
         }
 
         eDecorationLayer getDecorationLayer() override {
@@ -778,6 +791,7 @@ void main() {
         PHLWINDOWREF m_window;
         Vector2D     m_lastWindowPos;
         Vector2D     m_lastWindowSize;
+        double       m_lastDepth = 0;
     };
 
     void attachDecoration(PHLWINDOW window) {
