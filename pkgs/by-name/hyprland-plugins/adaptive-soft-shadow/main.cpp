@@ -544,7 +544,7 @@ void main() {
                 auto& animationTree = Config::animationTree();
                 if (!animationTree || !Animation::mgr())
                     return;
-                const auto config = animationTree->getAnimationPropertyConfig("windows");
+                const auto config = animationTree->getAnimationPropertyConfig("fadeShadow");
                 if (!config)
                     return;
                 Animation::mgr()->createAnimation(target, m_strengthAnimation, config, window, self(), AVARDAMAGE_DECORATION);
