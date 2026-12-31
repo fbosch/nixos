@@ -163,7 +163,7 @@
       # profile override bypasses schema lookup and is always read.
       programs.dconf.profiles.user.databases = [
         {
-          settings."org/nemo/preferences".thumbnail-limit = lib.gvariant.mkUint64 10485760;
+          settings."org/nemo/preferences".thumbnail-limit = lib.gvariant.mkUint64 (10 * 1024 * 1024 * 1024);
         }
       ];
     };

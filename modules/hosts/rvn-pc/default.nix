@@ -66,6 +66,7 @@ in
       "nas/media-cache"
       "services/attic"
       "services/comfyui"
+      "services/gpu-thumbnailer"
       "services/nextdns"
       "applications/surge"
       "worktrunk"
