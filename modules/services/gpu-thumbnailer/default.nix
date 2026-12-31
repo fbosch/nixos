@@ -9,7 +9,7 @@
         buildInputs = with pkgs; [ ffmpeg libexif libjpeg_turbo ];
         buildPhase = ''
           $CC -D_GNU_SOURCE -O2 -Wall -Werror ${./worker.c} -o gpu-thumbnailer \
-            -lavformat -lavcodec -lavutil -lswscale -lexif -lturbojpeg
+            -lavfilter -lavformat -lavcodec -lavutil -lswscale -lexif -lturbojpeg
         '';
         installPhase = ''
           install -Dm755 gpu-thumbnailer "$out/bin/gpu-thumbnailer"
@@ -20,6 +20,8 @@
         exec ${pkgs.bubblewrap}/bin/bwrap \
           --unshare-all --unshare-user --disable-userns --die-with-parent \
           --clearenv --setenv LD_LIBRARY_PATH /run/opengl-driver/lib \
+          --bind "$CACHE_DIRECTORY" /cuda-cache --setenv CUDA_CACHE_PATH /cuda-cache \
+          --setenv FFMPEG ${pkgs.ffmpeg}/bin/ffmpeg \
           --ro-bind /nix/store /nix/store --proc /proc --dev /dev --tmpfs /tmp \
           --ro-bind-try /run/opengl-driver /run/opengl-driver \
           --dev-bind-try /dev/nvidiactl /dev/nvidiactl \
@@ -47,6 +49,8 @@
             NoNewPrivileges = true;
             Nice = 10;
             MemoryMax = "768M";
+            CacheDirectory = "gpu-thumbnailer";
+            CacheDirectoryMode = "0700";
             TasksMax = 32;
             LimitCORE = 0;
             UMask = "0077";

@@ -19,8 +19,14 @@ static GdkPixbuf *media_thumbnail(const char *uri, const char *mime) {
   else if (g_strcmp0(mime, "image/heic") == 0 ||
            g_strcmp0(mime, "image/heif") == 0)
     tag = 'H';
+  else if (g_strcmp0(mime, "image/avif") == 0)
+    tag = 'A';
   else if (g_strcmp0(mime, "video/mp4") == 0)
     tag = 'T';
+  else if (g_strcmp0(mime, "video/matroska") == 0 ||
+           g_strcmp0(mime, "video/x-matroska") == 0 ||
+           g_strcmp0(mime, "video/webm") == 0)
+    tag = 'M';
   else
     return NULL;
 
