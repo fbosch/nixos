@@ -148,22 +148,10 @@ in
                         # which prevents nginx from caching. We override this to cache anyway.
                         fastcgi_ignore_headers Cache-Control Expires Set-Cookie;
 
-                        # Cache RSS feeds and API
-                        set $skip_cache 0;
-                        if ($request_uri !~ "/(i/\?|api/)") {
-                          set $skip_cache 1;
-                        }
-                        if ($http_authorization != "") {
-                          set $skip_cache 1;
-                        }
-                        if ($http_pragma = "no-cache") {
-                          set $skip_cache 1;
-                        }
-
                         fastcgi_cache freshrss_cache;
                         fastcgi_cache_valid 200 ${cfg.cacheTime};
-                        fastcgi_cache_bypass $skip_cache;
-                        fastcgi_no_cache $skip_cache;
+                        fastcgi_cache_bypass $freshrss_skip_cache;
+                        fastcgi_no_cache $freshrss_skip_cache;
                         fastcgi_cache_use_stale error timeout invalid_header updating http_500;
                         add_header X-Cache-Status $upstream_cache_status;
 
@@ -189,6 +177,21 @@ in
               # FastCGI cache configuration
               commonHttpConfig = lib.mkIf cfg.enableCaching ''
                 fastcgi_cache_path /var/cache/nginx/freshrss levels=1:2 keys_zone=freshrss_cache:10m max_size=100m inactive=60m use_temp_path=off;
+
+                map $request_uri $freshrss_skip_cache_uri {
+                  default 1;
+                  ~^/(?:i/\?|api/) 0;
+                }
+
+                map $http_pragma $freshrss_skip_cache_pragma {
+                  default $freshrss_skip_cache_uri;
+                  ~^no-cache$ 1;
+                }
+
+                map $http_authorization $freshrss_skip_cache {
+                  default 1;
+                  "" $freshrss_skip_cache_pragma;
+                }
               '';
             };
 
