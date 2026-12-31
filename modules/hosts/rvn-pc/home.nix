@@ -18,7 +18,7 @@ in
 
         users.${flakeConfig.flake.meta.user.username}.imports = [
           (
-            { config, pkgs, surgeSystem, ... }:
+            { config, lib, pkgs, surgeSystem, ... }:
             {
               xdg.userDirs = {
                 enable = true;
@@ -63,6 +63,8 @@ in
 
               systemd.user = {
                 services = {
+                  # Replace the shared Zen module's immediate default.target activation.
+                  zen-prewarm.Install.WantedBy = lib.mkForce [ ];
                   screenshot-cleanup = {
                     Unit = {
                       Description = "Move screenshots older than seven days to the trash";
@@ -140,6 +142,22 @@ in
 
                 };
                 timers = {
+                  zen-prewarm = {
+                    Unit = {
+                      Description = "Defer Zen prewarming until after graphical session startup";
+                      # Timers normally precede timers.target, which precedes graphical-session.target.
+                      DefaultDependencies = false;
+                      Conflicts = [ "shutdown.target" ];
+                      Before = [ "shutdown.target" ];
+                      PartOf = [ "graphical-session.target" ];
+                      After = [ "graphical-session.target" ];
+                    };
+                    Timer = {
+                      OnActiveSec = "10s";
+                      AccuracySec = "1s";
+                    };
+                    Install.WantedBy = [ "graphical-session.target" ];
+                  };
                   trash-cleanup = {
                     Unit = {
                       Description = "Daily trash cleanup timer";
