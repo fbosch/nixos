@@ -26,6 +26,8 @@
             "nvidia"
             "nvidia_modeset"
             "nvidia_drm"
+            # Zen probes NVDEC at startup; this host only ran modules-load in the initrd.
+            "nvidia_uvm"
             "ntsync"
             "rtc_cmos"
           ];
