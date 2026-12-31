@@ -101,6 +101,7 @@ let
               type = "luks";
               name = "cryptsystem";
               askPassword = true;
+              settings.allowDiscards = true;
               extraFormatArgs = [
                 "--type"
                 "luks2"
@@ -140,6 +141,8 @@ let
                 mountOptions = [
                   "compress=zstd"
                   "noatime"
+                  # Leave TRIM to fstrim.timer rather than Btrfs async discard.
+                  "nodiscard"
                 ];
               };
               "/persist" = {
@@ -147,6 +150,7 @@ let
                 mountOptions = [
                   "compress=zstd"
                   "noatime"
+                  "nodiscard"
                 ];
               };
             };
@@ -234,7 +238,7 @@ in
             inherit (value) device fsType options;
           })
           (lib.getAttrs [ "/" "/boot" "/nix" "/persist" ] evaluatedConfiguration.fileSystems);
-      expectedFileSystems = systemDevice: {
+      expectedFileSystems = systemDevice: discardOptions: {
         "/" = {
           device = "tmpfs";
           fsType = "tmpfs";
@@ -256,8 +260,7 @@ in
             "x-initrd.mount"
             "compress=zstd"
             "noatime"
-            "subvol=/nix"
-          ];
+          ] ++ discardOptions ++ [ "subvol=/nix" ];
         };
         "/persist" = {
           device = systemDevice;
@@ -266,8 +269,7 @@ in
             "x-initrd.mount"
             "compress=zstd"
             "noatime"
-            "subvol=/persist"
-          ];
+          ] ++ discardOptions ++ [ "subvol=/persist" ];
         };
       };
       swapOutcome = evaluatedConfiguration: {
@@ -371,7 +373,7 @@ in
               swap = swapOutcome plaintextEvaluated;
             };
             expected = {
-              fileSystems = expectedFileSystems "${approvedDisk}-part3";
+              fileSystems = expectedFileSystems "${approvedDisk}-part3" [ ];
               swap = expectedSwap "${approvedDisk}-part2";
             };
           };
@@ -407,6 +409,8 @@ in
               fileSystems = filesystemOutcome evaluated;
               swap = swapOutcome evaluated;
               luks = evaluated.boot.initrd.luks.devices.cryptsystem.device;
+              allowDiscards = evaluated.boot.initrd.luks.devices.cryptsystem.allowDiscards;
+              trim = { inherit (evaluated.services.fstrim) enable interval; };
               lvm = evaluated.boot.initrd.services.lvm.enable;
               modulesPresent = lib.all
                 (module: lib.elem module evaluated.boot.initrd.availableKernelModules)
@@ -416,9 +420,11 @@ in
                 ];
             };
             expected = {
-              fileSystems = expectedFileSystems "/dev/rvnpc/system";
+              fileSystems = expectedFileSystems "/dev/rvnpc/system" [ "nodiscard" ];
               swap = expectedSwap "/dev/rvnpc/swap";
               luks = "${approvedDisk}-part2";
+              allowDiscards = true;
+              trim = { enable = true; interval = "weekly"; };
               lvm = true;
               modulesPresent = true;
             };

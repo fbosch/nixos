@@ -45,7 +45,7 @@
         name = "rpg-maker-thumbnailer";
         runtimeInputs = [
           pkgs.coreutils
-          pkgs.imagemagick
+          pkgs.gdk-pixbuf
         ];
         text = ''
           size="$1"
@@ -55,7 +55,8 @@
           trap 'rm -f "$tmp"' EXIT
 
           ${rpgMakerImageDecrypter}/bin/rpg-maker-image-decrypter "$input" "$tmp"
-          magick "$tmp" -thumbnail "''${size}x''${size}" "PNG:$output"
+          ${pkgs.local.nemo-png-thumbnailer}/bin/nemo-png-thumbnailer "$size" "$tmp" "$output" ||
+            gdk-pixbuf-thumbnailer -s "$size" "$tmp" "$output"
         '';
       };
       blpThumbnailer = pkgs.writeShellApplication {
@@ -72,7 +73,21 @@
           tmp="$(mktemp --suffix=.png)"
           trap 'rm -f "$tmp"' EXIT
 
-          blp-conv "$input" "$tmp"
+          # BLP1 and BLP2 store little-endian width and height at byte 12.
+          # Pick the smallest mip that doesn't require upscaling.
+          level=0
+          if [[ $size =~ ^[1-9][0-9]*$ ]] &&
+             read -r width height < <(od -An -tu4 --endian=little -j12 -N8 -- "$input") &&
+             [[ $width && $height ]]; then
+            edge=$((width > height ? width : height))
+            while ((level < 15 && edge / 2 >= size)); do
+              edge=$((edge / 2))
+              level=$((level + 1))
+            done
+          fi
+          if ((level == 0)) || ! blp-conv --mipmap-level "$level" "$input" "$tmp"; then
+            blp-conv "$input" "$tmp"
+          fi
           magick "$tmp" -thumbnail "''${size}x''${size}" "PNG:$output"
         '';
       };
@@ -163,7 +178,7 @@
       # profile override bypasses schema lookup and is always read.
       programs.dconf.profiles.user.databases = [
         {
-          settings."org/nemo/preferences".thumbnail-limit = lib.gvariant.mkUint64 10485760;
+          settings."org/nemo/preferences".thumbnail-limit = lib.gvariant.mkUint64 (10 * 1024 * 1024 * 1024);
         }
       ];
     };

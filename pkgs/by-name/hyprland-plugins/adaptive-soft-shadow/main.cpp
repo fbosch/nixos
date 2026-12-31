@@ -385,7 +385,11 @@ void main() {
       public:
         explicit CAdaptiveSoftShadowDecoration(PHLWINDOW window) : IHyprWindowDecoration(window), m_window(window) {
             updateWindow(window);
-            updateStrength(window);
+        }
+
+        // Hyprland assigns self() after construction, before initializing animations.
+        void initializeAnimations() override {
+            updateStrength(m_window.lock());
         }
 
         ~CAdaptiveSoftShadowDecoration() override {
@@ -433,22 +437,30 @@ void main() {
             };
         }
 
-        void damageLastShadow() {
-            if (!m_lastShadowRegion.empty())
-                g_pHyprRenderer->damageRegion(m_lastShadowRegion);
+        static CRegion shadowDamage(const CBox& shadowBox, PHLWINDOW window, const Vector2D& offset) {
+            CRegion damage(shadowBox);
+            // Both the native and soft-light shaders cut out the main surface.
+            // Retain rounded corners and a margin for conversion to output pixels.
+            if (auto surface = window->surfaceLogicalBox()) {
+                const auto padding = std::ceil(window->presentation().rounding()) + 2;
+                if (surface->width > 2 * padding && surface->height > 2 * padding)
+                    damage.subtract(surface->translate(offset).expand(-padding));
+            }
+            return damage;
         }
 
         void damageEntire() override {
             if (!g_pHyprRenderer)
                 return;
 
-            damageLastShadow();
-
             const auto window = m_window.lock();
-            if (!validMapped(window))
+            if (!validMapped(window) || !g_enabled || !g_enabled->value()) {
+                if (!m_lastShadowRegion.empty()) {
+                    g_pHyprRenderer->damageRegion(m_lastShadowRegion);
+                    m_lastShadowRegion.clear();
+                }
                 return;
-            if (!g_enabled || !g_enabled->value())
-                return;
+            }
 
             const auto workspace = window->m_workspace;
             const auto workspaceOffset = workspace && !(window->m_state & Desktop::View::WINDOW_STATE_PINNED) ? workspace->m_renderOffset->value() : Vector2D{};
@@ -458,15 +470,19 @@ void main() {
                 m_lastWindowSize.x + m_extents.topLeft.x + m_extents.bottomRight.x,
                 m_lastWindowSize.y + m_extents.topLeft.y + m_extents.bottomRight.y,
             };
-            shadowBox.translate(workspaceOffset + window->presentation().floatingOffset());
+            const auto offset = workspaceOffset + window->presentation().floatingOffset();
+            shadowBox.translate(offset);
 
-            CRegion shadowRegion(shadowBox);
+            auto shadowRegion = shadowDamage(shadowBox, window, offset);
             for (const auto& monitor : State::monitorState()->monitors()) {
                 if (!g_pHyprRenderer->shouldRenderWindow(window, monitor))
                     shadowRegion.subtract(CRegion({monitor->m_position, monitor->m_size}));
             }
+            // Damage old and new footprints once, including when the window moved.
+            auto damage = m_lastShadowRegion.copy();
+            damage.add(shadowRegion);
             m_lastShadowRegion = shadowRegion;
-            g_pHyprRenderer->damageRegion(shadowRegion);
+            g_pHyprRenderer->damageRegion(damage);
         }
 
         eDecorationLayer getDecorationLayer() override {
@@ -482,7 +498,6 @@ void main() {
         }
 
         void updateState() override {
-            damageEntire();
             updateWindow(m_window.lock());
             updateStrength(m_window.lock());
             damageEntire();
@@ -529,10 +544,10 @@ void main() {
                 auto& animationTree = Config::animationTree();
                 if (!animationTree || !Animation::mgr())
                     return;
-                const auto config = animationTree->getAnimationPropertyConfig("windows");
+                const auto config = animationTree->getAnimationPropertyConfig("fadeShadow");
                 if (!config)
                     return;
-                Animation::mgr()->createAnimation(target, m_strengthAnimation, config, window, AVARDAMAGE_ENTIRE);
+                Animation::mgr()->createAnimation(target, m_strengthAnimation, config, window, self(), AVARDAMAGE_DECORATION);
                 return;
             }
             *m_strengthAnimation = target;
@@ -604,15 +619,15 @@ void main() {
             fullBox.translate(shadowOffset());
 
             updateWindow(window);
-            m_lastWindowPos += workspaceOffset;
+            const auto position = m_lastWindowPos + workspaceOffset;
             m_extents = {
                 .topLeft = {
-                    m_lastWindowPos.x - fullBox.x - monitor->m_position.x + 2,
-                    m_lastWindowPos.y - fullBox.y - monitor->m_position.y + 2,
+                    position.x - fullBox.x - monitor->m_position.x + 2,
+                    position.y - fullBox.y - monitor->m_position.y + 2,
                 },
                 .bottomRight = {
-                    fullBox.x + fullBox.width + monitor->m_position.x - m_lastWindowPos.x - m_lastWindowSize.x + 2,
-                    fullBox.y + fullBox.height + monitor->m_position.y - m_lastWindowPos.y - m_lastWindowSize.y + 2,
+                    fullBox.x + fullBox.width + monitor->m_position.x - position.x - m_lastWindowSize.x + 2,
+                    fullBox.y + fullBox.height + monitor->m_position.y - position.y - m_lastWindowSize.y + 2,
                 },
             };
 
@@ -622,7 +637,7 @@ void main() {
             CBox shadowBox = fullBox;
             shadowBox.translate(monitor->m_position);
             shadowBox.expand(2);
-            m_lastShadowRegion = CRegion(shadowBox);
+            m_lastShadowRegion = shadowDamage(shadowBox, window, workspaceOffset + presentation.floatingOffset);
 
             fullBox.scale(monitor->m_scale).round();
             return {
@@ -648,6 +663,29 @@ void main() {
             auto& renderData = ctx.m_data;
             renderData.renderModif.applyToBox(box);
 
+            auto drawRegion = renderData.damage.copy();
+            drawRegion.intersect(box.copy().expand(1));
+            if (renderData.clipBox.width != 0 && renderData.clipBox.height != 0)
+                drawRegion.intersect(renderData.clipBox);
+            if (drawRegion.empty())
+                return;
+
+            Vector2D cutoutTopLeft{-1, -1}, cutoutBottomRight{-1, -1};
+            double   cutoutRadius = 0;
+            if (auto surface = window->surfaceLogicalBox()) {
+                surface->translate(presentation.workspaceOffset + presentation.floatingOffset - renderData.pMonitor->m_position);
+                surface->scale(renderData.pMonitor->m_scale).round();
+                renderData.renderModif.applyToBox(*surface);
+
+                cutoutTopLeft     = surface->pos() - box.pos();
+                cutoutBottomRight = cutoutTopLeft + surface->size();
+                const auto scaledRadius = window->presentation().rounding() * renderData.pMonitor->m_scale * renderData.renderModif.combinedScale();
+                cutoutRadius = std::clamp<double>(std::round(scaledRadius), 0, std::max(0.0, std::min(surface->width, surface->height) / 2));
+                drawRegion.subtract(surface->expand(-std::ceil(cutoutRadius)));
+                if (drawRegion.empty())
+                    return;
+            }
+
             const auto matrix = g_pHyprRenderer->projectBoxToTarget(ctx, box);
             Render::GL::g_pHyprOpenGL->blend(true);
             const auto shader = Render::GL::g_pHyprOpenGL->useShader(g_advancedBlendShader);
@@ -669,35 +707,9 @@ void main() {
             shader->setUniform4fv(SHADER_GRADIENT, static_cast<int>(colorCount), color.m_colorsOkLabA);
             shader->setUniformInt(SHADER_GRADIENT_LENGTH, static_cast<int>(colorCount));
             shader->setUniformFloat(SHADER_ANGLE, normalizedGradientAngle(color.m_angle));
-            shader->setUniformFloat2(SHADER_WINDOW_TOP_LEFT, -1.F, -1.F);
-            shader->setUniformFloat2(SHADER_WINDOW_BOTTOM_RIGHT, -1.F, -1.F);
-            shader->setUniformFloat4(SHADER_THICK, 0.F, 0.F, 0.F, 0.F);
-
-            CRegion drawRegion;
-            if (renderData.clipBox.width != 0 && renderData.clipBox.height != 0) {
-                drawRegion = renderData.clipBox;
-                drawRegion.intersect(renderData.damage);
-            } else
-                drawRegion = renderData.damage;
-
-            if (window) {
-                if (const auto logicalWindowBox = window->surfaceLogicalBox(); logicalWindowBox.has_value()) {
-                    CBox scaledWindowBox = *logicalWindowBox;
-                    scaledWindowBox.translate(presentation.workspaceOffset + presentation.floatingOffset - renderData.pMonitor->m_position);
-                    scaledWindowBox.scale(renderData.pMonitor->m_scale).round();
-                    renderData.renderModif.applyToBox(scaledWindowBox);
-
-                    const auto cutoutTopLeft = scaledWindowBox.pos() - box.pos();
-                    const auto cutoutBottomRight = cutoutTopLeft + scaledWindowBox.size();
-                    const auto scaledRadius = window->presentation().rounding() * renderData.pMonitor->m_scale * renderData.renderModif.combinedScale();
-                    const auto cutoutRadius = std::clamp<double>(std::round(scaledRadius), 0, std::max(0.0, std::min(scaledWindowBox.width, scaledWindowBox.height) / 2));
-
-                    shader->setUniformFloat2(SHADER_WINDOW_TOP_LEFT, cutoutTopLeft.x, cutoutTopLeft.y);
-                    shader->setUniformFloat2(SHADER_WINDOW_BOTTOM_RIGHT, cutoutBottomRight.x, cutoutBottomRight.y);
-                    shader->setUniformFloat4(SHADER_THICK, cutoutRadius, cutoutRadius, cutoutRadius, cutoutRadius);
-                    drawRegion.subtract(scaledWindowBox.copy().expand(-std::ceil(cutoutRadius)));
-                }
-            }
+            shader->setUniformFloat2(SHADER_WINDOW_TOP_LEFT, cutoutTopLeft.x, cutoutTopLeft.y);
+            shader->setUniformFloat2(SHADER_WINDOW_BOTTOM_RIGHT, cutoutBottomRight.x, cutoutBottomRight.y);
+            shader->setUniformFloat4(SHADER_THICK, cutoutRadius, cutoutRadius, cutoutRadius, cutoutRadius);
 
             const Hyprutils::Utils::CScopeGuard restoreGlState{[] {
                 glBlendEquation(GL_FUNC_ADD);

@@ -31,7 +31,12 @@ let
         ];
       };
       # Evaluate the patched builder so every pinned Pi workspace is supplied locally.
-      upstreamPi = pkgs.callPackage (source + "/nix/package.nix") { inherit source; };
+      piNode = pkgs.nodejs_24;
+      upstreamPi = pkgs.callPackage (source + "/nix/package.nix") {
+        inherit source;
+        # Upstream names the runtime argument after its default Node major.
+        nodejs_22 = piNode;
+      };
       pi = upstreamPi.overrideAttrs (
         previous:
           assert pkgs.lib.assertMsg
@@ -61,7 +66,7 @@ let
             '';
             postInstallCheck = (previous.postInstallCheck or "") + ''
               package="$out/lib/pi/node_modules/@earendil-works/pi-coding-agent"
-              PI_TEST_PACKAGE="$package" PI_TEST_BINARY="$out/bin/pi" ${pkgs.nodejs_22}/bin/node --test "${./__tests__}/*.test.mjs"
+              PI_TEST_PACKAGE="$package" PI_TEST_BINARY="$out/bin/pi" ${piNode}/bin/node --test "${./__tests__}/*.test.mjs"
             '';
           }
       );
