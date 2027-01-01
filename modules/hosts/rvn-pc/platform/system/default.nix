@@ -11,10 +11,12 @@
         [output]
         name=DP-2
         mode=3440x1440@165
+        app-ids=sddm-greeter-qt6
 
         [output]
         name=HDMI-A-2
-        mode=off
+        mode=2560x1440@60
+        transform=rotate-270
       '';
 
       services.displayManager.sddm.settings = {
