@@ -40,6 +40,10 @@
           substituteInPlace scripts/uwsm-app.sh \
             --replace-fail 'sleep 1' 'sleep ${interval}'
         '';
+        # UWSM imports these modules on each invocation but cannot cache bytecode in the read-only store.
+        postInstall = (old.postInstall or "") + ''
+          ${pkgs.python3.interpreter} -m compileall -q --invalidation-mode checked-hash "$out/share/uwsm/modules/uwsm"
+        '';
       });
 
       # Both the compositor's autoready helper and waitenv read this setting.
