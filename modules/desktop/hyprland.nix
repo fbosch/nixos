@@ -36,6 +36,7 @@
     nixos = {
       desktop =
         { config
+        , lib
         , pkgs
         , ...
         }:
@@ -45,7 +46,24 @@
           adaptiveSoftShadowPlugin = pkgs.local."hyprland-plugins/adaptive-soft-shadow";
           anrTagIgnorePlugin = pkgs.local."hyprland-plugins/anr-tag-ignore";
           luaWithSocket = pkgs.luajit.withPackages (ps: [ ps.luasocket ]);
-          hyprlandPackage = inputs.hyprland.packages.${system}.hyprland;
+          hyprland = inputs.hyprland.packages.${system}.hyprland;
+          # Keep the upstream watchdog and skip nixGL detection on NixOS.
+          hyprlandPackage = lib.makeOverridable pkgs.symlinkJoin {
+            name = "${hyprland.name}-native";
+            paths = [ hyprland ];
+            inherit (hyprland) version meta;
+            passthru = {
+              inherit (hyprland) man dev;
+              providedSessions = [ "hyprland" ];
+            };
+            postBuild = ''
+              entry=share/wayland-sessions/hyprland.desktop
+              unlink "$out/$entry"
+              rm -f "$out/share/wayland-sessions/hyprland-uwsm.desktop"
+              substitute "${hyprland}/$entry" "$out/$entry" \
+                --replace-fail 'Exec=${hyprland}/bin/start-hyprland' 'Exec=${hyprland}/bin/start-hyprland --no-nixgl'
+            '';
+          };
           cursorOutlinePlugin = pkgs.local."hyprland-plugins/cursor-outline";
           customLayoutResizePlugin = pkgs.local."hyprland-plugins/custom-layout-resize";
           focusAnimationPlugin = pkgs.local."hyprland-plugins/focus-animation";
@@ -85,7 +103,6 @@
 
           programs.hyprland = {
             enable = true;
-            withUWSM = true;
             package = hyprlandPackage;
             portalPackage = xdgDesktopPortalHyprlandPackage;
             xwayland.enable = true;
@@ -94,11 +111,22 @@
           # Expose semantic UI bounds (ags)
           services.gnome.at-spi2-core.enable = true;
 
-          systemd.tmpfiles.rules = [
-            "d /usr/share 0755 root root - -"
-            "d /usr/share/hypr 0755 root root - -"
-            "L+ /usr/share/hypr/stubs - - - - ${hyprlandPackage}/share/hypr/stubs"
-          ];
+          services.dbus.implementation = "broker";
+          systemd = {
+            packages = [ hyprlandPackage ];
+            # Hyprland manages the graphical target but doesn't pull in XDG autostart.
+            user.targets.hyprland-session = {
+              overrideStrategy = "asDropin";
+              wants = [ "xdg-desktop-autostart.target" ];
+              before = [ "xdg-desktop-autostart.target" ];
+              unitConfig.PropagatesStopTo = "xdg-desktop-autostart.target";
+            };
+            tmpfiles.rules = [
+              "d /usr/share 0755 root root - -"
+              "d /usr/share/hypr 0755 root root - -"
+              "L+ /usr/share/hypr/stubs - - - - ${hyprlandPackage}/share/hypr/stubs"
+            ];
+          };
 
           environment = {
             sessionVariables = {

@@ -121,7 +121,7 @@ in
             };
           };
         };
-        defaultSession = "hyprland-uwsm";
+        defaultSession = "hyprland";
       };
 
       security.pam.services.sddm.rules = {

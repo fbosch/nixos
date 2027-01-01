@@ -188,7 +188,6 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     if (!installOnTickHook())
         throw std::runtime_error("anr-tag-ignore: failed to hook CANRManager::onTick()");
 
-    HyprlandAPI::reloadConfig();
     cleanup.release();
     return {
         "anr-tag-ignore",

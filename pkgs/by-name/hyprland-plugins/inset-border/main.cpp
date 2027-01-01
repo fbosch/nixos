@@ -842,8 +842,6 @@ extern "C" __attribute__((visibility("default"))) PLUGIN_DESCRIPTION_INFO PLUGIN
     for (const auto& window : Desktop::windowState()->windows())
         attachDecoration(window);
 
-    HyprlandAPI::reloadConfig();
-
     return {
         "inset-border",
         "Draw a focus-aware keyline inside Hyprland window content",

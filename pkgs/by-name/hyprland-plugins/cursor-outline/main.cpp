@@ -356,7 +356,6 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
         if (g_outlineEnabled)
             damageOutlines();
     });
-    HyprlandAPI::reloadConfig();
 
     return {
         "cursor-outline",
