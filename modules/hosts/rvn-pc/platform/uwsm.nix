@@ -7,6 +7,12 @@
       # UWSM 0.28 checks the activation environment every 500 ms and missing
       # app-daemon pipes every second. Keep both gates and their timeout budgets.
       interval = "0.05";
+      deferredApps = [
+        "adwsteamgtk-update.service"
+        "app-bitwarden@autostart.service"
+        "vicinae.service"
+      ];
+      lua = pkgs.luajit.withPackages (ps: [ ps.luasocket ]);
       readiness = {
         environment.UWSM_WAIT_VARNAMES_SETTLETIME = interval;
         enableDefaultPath = false;
@@ -50,6 +56,24 @@
       systemd.user.services = {
         "wayland-wm@" = readiness;
         wayland-session-waitenv = readiness;
+
+        # Only these apps wait, not graphical-session.target or its auth agents.
+        # A weak dependency lets them start if the wallpaper helper fails.
+        wallpaper-ready = {
+          description = "Wait for the first Hyprland wallpaper layer";
+          wantedBy = deferredApps;
+          before = deferredApps;
+          after = [ "graphical-session.target" ];
+          partOf = [ "graphical-session.target" ];
+          unitConfig.ConditionEnvironment = "HYPRLAND_INSTANCE_SIGNATURE";
+          restartIfChanged = false;
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+            TimeoutStartSec = "3s";
+            ExecStart = "${lua}/bin/luajit %h/.config/hypr/runtime/startup/wait-for-wallpaper.lua";
+          };
+        };
       };
     };
 }
