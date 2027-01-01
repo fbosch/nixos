@@ -35,7 +35,8 @@
 
     nixos = {
       desktop =
-        { pkgs
+        { config
+        , pkgs
         , ...
         }:
         let
@@ -140,7 +141,7 @@
               persistentPositionPlugin
               transientPlacementPlugin
               windowInteractionHooksPlugin
-              inputs.hyprpaper.packages.${system}.hyprpaper
+              (if config.networking.hostName == "rvn-pc" then pkgs.swaybg else inputs.hyprpaper.packages.${system}.hyprpaper)
               pkgs.hyprprop
               pkgs.hyprpicker
               pkgs.grim
