@@ -35,6 +35,13 @@
           exec "$1"
           EOF
           chmod +x "$out/bin/ags-bundle-runtime"
+
+          cat > "$out/bin/ags-session-bootstrap" <<'EOF'
+          #!${pkgs.bash}/bin/bash
+          export LD_PRELOAD=${pkgs.gtk4-layer-shell}/lib/libgtk4-layer-shell.so
+          exec ${pkgs.gjs}/bin/gjs -m "$1"
+          EOF
+          chmod +x "$out/bin/ags-session-bootstrap"
         '';
       };
     in
