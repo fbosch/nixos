@@ -4,11 +4,15 @@
 #include <hyprland/src/desktop/view/window/Window.hpp>
 #include <hyprland/src/desktop/view/window/WindowMetadata.hpp>
 #include <hyprland/src/event/EventBus.hpp>
+#include <hyprland/src/layout/space/Space.hpp>
 #include <hyprland/src/layout/target/Target.hpp>
+#include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
 #include <hyprland/src/output/Monitor.hpp>
 #include "../common/plugin_api.hpp"
 
 #include <algorithm>
+#include <format>
+#include <limits>
 #include <initializer_list>
 #include <optional>
 #include <ranges>
@@ -197,7 +201,86 @@ bool hasExplicitPlacementPolicy(PHLWINDOW window) {
         staticRules.fullscreenStateInternal.value_or(0) != 0 || traits.fullscreen;
 }
 
+struct SizeProbe {
+    std::string appID;
+    std::string title;
+    PHLWINDOWREF target;
+    std::string report = "idle";
+};
+
+SizeProbe g_probe;
+CHyprSignalListener g_openListener, g_openLateListener;
+
+int probeSize(lua_State* state) {
+    const int count = lua_gettop(state);
+    if (count == 1 && lua_isnil(state, 1))
+        g_probe = {};
+    else if (count == 2 && lua_type(state, 1) == LUA_TSTRING && lua_type(state, 2) == LUA_TSTRING) {
+        size_t appLength = 0, titleLength = 0;
+        const auto app = lua_tolstring(state, 1, &appLength);
+        const auto title = lua_tolstring(state, 2, &titleLength);
+        if (!appLength || !titleLength || std::string_view(app, appLength).contains('\0') || std::string_view(title, titleLength).contains('\0'))
+            return fail(state, "expected nonempty class and title without NUL");
+        g_probe = {.appID = {app, appLength}, .title = {title, titleLength}, .target = {}, .report = "armed"};
+    } else if (count != 0)
+        return fail(state, "expected (), (nil), or (initial_class, initial_title)");
+
+    lua_pushlstring(state, g_probe.report.data(), g_probe.report.size());
+    return 1;
+}
+
+std::string dimensions(const std::optional<Vector2D>& size) {
+    if (!size)
+        return "unknown";
+    const auto axis = [](double value) {
+        return value == std::numeric_limits<double>::max() ? std::string("unbounded") : std::format("{}", value);
+    };
+    return axis(size->x) + "x" + axis(size->y);
+}
+
+void beginProbe(const PHLWINDOW& child) {
+    if (g_probe.appID.empty() || child->metadata().initialAppID() != g_probe.appID || child->metadata().initialTitle() != g_probe.title)
+        return;
+
+    g_probe = {};
+    if (child->m_ruleApplicator->noScreenShare().valueOrDefault())
+        return;
+
+    const auto& backend = child->backend();
+    const auto hints = backend.geometryHints(Desktop::View::eBackendState::BACKEND_STATE_CURRENT);
+    const auto parent = backend.parent();
+    const bool visibleParent = parent && Desktop::View::validMapped(parent) && !parent->m_ruleApplicator->noScreenShare().valueOrDefault();
+    // Wayland reportedSize is the acknowledged configure, not the client's committed geometry.
+    g_probe.target = child;
+    g_probe.report = std::format("acked={} client={} min={} max={} parent={} parent_size={} floating={} size_rule={}",
+        backend.isX11() ? "n/a" : dimensions(backend.reportedSize()), dimensions(backend.geometry().box.size()),
+        dimensions(hints.minSize), dimensions(hints.maxSize),
+        parent ? "declared" : (backend.traits().transient ? "unresolved" : "none"),
+        visibleParent ? dimensions(parent->layoutBox().size()) : "unknown", child->isFloating(),
+        child->m_ruleApplicator->static_.size.has_value());
+}
+
+void sampleLayout(PHLWINDOW child) {
+    if (child && g_probe.target.lock() == child)
+        g_probe.report += " layout=" + dimensions(child->layoutBox().size());
+}
+
+void finishProbe(PHLWINDOW child) {
+    if (!child || g_probe.target.lock() != child)
+        return;
+    if (child->m_ruleApplicator->noScreenShare().valueOrDefault()) {
+        g_probe = {};
+        return;
+    }
+    // window.open precedes fullscreen processing; openLate sees the resulting mode.
+    const auto modes = Fullscreen::controller()->getFullscreenModes(child);
+    g_probe.report += std::format(" opened={} fullscreen={} fullscreen_client={}", dimensions(child->layoutBox().size()),
+                                  static_cast<int>(modes.internal), static_cast<int>(modes.client));
+    g_probe.target.reset();
+}
 void onOpenEarly(PHLWINDOW child) {
+    if (child && child->m_ruleApplicator)
+        beginProbe(child);
     if (!child || !child->m_ruleApplicator || !child->layoutTarget() || !child->layoutTarget()->floating() ||
         !(child->m_state & Desktop::View::WINDOW_STATE_FIRST_MAP))
         return;
@@ -207,13 +290,7 @@ void onOpenEarly(PHLWINDOW child) {
         return;
     const std::string_view childClass = child->metadata().initialAppID();
     const std::string_view initialTitle = child->metadata().initialTitle();
-    // Filter first: XWayland parent resolution can scan all windows.
-    const bool hasPotentialRule = std::ranges::any_of(rules, [childClass, initialTitle](const Rule& rule) {
-        return rule.childClass == childClass &&
-            (rule.childTitlePrefixes.empty() || std::ranges::any_of(rule.childTitlePrefixes,
-                [initialTitle](const std::string& prefix) { return initialTitle.starts_with(prefix); }));
-    });
-    if (!hasPotentialRule)
+    if (child->backend().traits().overrideRedirect)
         return;
 
     const auto declaredParentWindow = child->backend().parent();
@@ -243,7 +320,7 @@ void onOpenEarly(PHLWINDOW child) {
     const auto selected = selectRule(rules, childClass, initialTitle, declaredParent, focusedParent);
     if (!selected)
         return;
-    if (selected->rule->noAnim)
+    if (selected->rule && selected->rule->noAnim)
         child->m_ruleApplicator->noAnim().set(true, Desktop::Types::PRIORITY_SET_PROP);
     if (hasExplicitPlacementPolicy(child))
         return;
@@ -255,13 +332,29 @@ void onOpenEarly(PHLWINDOW child) {
     if (!monitor)
         return;
 
+    // The target has not joined a space yet. Use the destination workspace's floating area.
+    if (!child->m_workspace || !child->m_workspace->space())
+        return;
     const auto box = parentWindow->layoutBox();
-    auto expression = makePositionExpression(
-        Rect{box.x, box.y, box.w, box.h}, Point{monitor->m_position.x, monitor->m_position.y});
+    const auto area = child->m_workspace->space()->workArea(true);
+    const Rect work{area.x, area.y, area.w, area.h};
+    const auto visible = intersection(Rect{box.x, box.y, box.w, box.h}, work);
+    if (!visible)
+        return;
+    auto expression = makePositionExpression(*visible, work, Point{monitor->m_position.x, monitor->m_position.y});
     if (!expression)
         return;
 
-    child->m_ruleApplicator->static_.position = Math::SExpressionVec2{std::move(expression->x), std::move(expression->y)};
+    // Hyprland evaluates size first with the client's desired geometry, then position with the resolved size.
+    auto& placement = child->m_ruleApplicator->static_;
+    const auto requested = placement.size.value_or(Math::SExpressionVec2{"window_w", "window_h"});
+    const auto minimum = child->layoutTarget()->minSize().value_or(Vector2D{1, 1});
+    const auto maximum = child->layoutTarget()->maxSize().value_or(box.size());
+    placement.size = Math::SExpressionVec2{
+        boundedExtent(requested.x, visible->width, minimum.x, maximum.x),
+        boundedExtent(requested.y, visible->height, minimum.y, maximum.y),
+    };
+    placement.position = Math::SExpressionVec2{std::move(expression->x), std::move(expression->y)};
 }
 
 int configure(lua_State* state) {
@@ -280,9 +373,14 @@ int configure(lua_State* state) {
 
 void cleanup() {
     g_openEarlyListener.reset();
+    g_openListener.reset();
+    g_openLateListener.reset();
+    g_probe = {};
     g_rules.replace({});
-    if (g_luaFunctionRegistered && g_pluginHandle)
+    if (g_luaFunctionRegistered && g_pluginHandle) {
+        HyprlandAPI::removeLuaFunction(g_pluginHandle, "transient_placement", "probe_size");
         HyprlandAPI::removeLuaFunction(g_pluginHandle, "transient_placement", "configure");
+    }
     g_luaFunctionRegistered = false;
     g_pluginHandle = nullptr;
 }
@@ -298,9 +396,16 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
         g_pluginHandle = nullptr;
         throw std::runtime_error("transient-placement: Lua API registration failed");
     }
+    if (!HyprlandAPI::addLuaFunction(handle, "transient_placement", "probe_size", probeSize)) {
+        HyprlandAPI::removeLuaFunction(handle, "transient_placement", "configure");
+        g_pluginHandle = nullptr;
+        throw std::runtime_error("transient-placement: size probe registration failed");
+    }
     g_luaFunctionRegistered = true;
     g_openEarlyListener = Event::bus()->m_events.window.openEarly.listen(onOpenEarly);
-    return {"transient-placement", "Configure pre-layout transient window centering", "local", "0.1.0"};
+    g_openListener = Event::bus()->m_events.window.open.listen(sampleLayout);
+    g_openLateListener = Event::bus()->m_events.window.openLate.listen(finishProbe);
+    return {"transient-placement", "Fit and center floating children inside their parent", "local", "0.3.0"};
 }
 
 APICALL EXPORT void PLUGIN_EXIT() { cleanup(); }

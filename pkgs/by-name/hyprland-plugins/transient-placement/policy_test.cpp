@@ -38,8 +38,10 @@ void matchingUsesExactClassesAndInitialTitlePrefixes() {
 
     const auto match = selectRule(rules, "child", "General: preferences", owner, noFocus);
     check(match && match->rule == &rules[0], "first matching rule should retain array order");
-    check(!selectRule(std::span{rules}.subspan(1), "child", "Other title", owner, noFocus), "title prefixes should filter initial titles");
-    check(!selectRule(rules, "Child", "General: preferences", owner, noFocus), "class matching must be exact and case-sensitive");
+    const auto otherTitle = selectRule(std::span{rules}.subspan(1), "child", "Other title", owner, noFocus);
+    const auto otherClass = selectRule(rules, "Child", "General: preferences", owner, noFocus);
+    check(otherTitle && !otherTitle->rule, "unmatched title must not inherit rule effects");
+    check(otherClass && !otherClass->rule, "class matching must be exact and case-sensitive");
 }
 
 void declaredParentIsAuthoritative() {
@@ -47,7 +49,11 @@ void declaredParentIsAuthoritative() {
     const auto rules = std::array{inferredRule};
     const ParentCandidate declared{.declared = true, .className = "different", .mapped = true};
     const ParentCandidate focused{.className = "expected", .mapped = true};
-    check(!selectRule(rules, "child", "title", declared, focused), "a mismatching declared parent must not fall back to focus inference");
+    const auto automatic = selectRule(rules, "child", "title", declared, focused);
+    check(automatic && !automatic->rule && automatic->source == ParentSource::DECLARED, "use the actual parent even when focus matches a rule");
+    check(!selectRule({}, "child", "title", declared, focused), "empty configuration disables automatic placement");
+    check(!selectRule(rules, "child", "title", {.declared = true, .mapped = true, .hidden = true}, focused), "hidden parents are not eligible");
+    check(!selectRule(rules, "child", "title", {.declared = true, .mapped = true, .isChild = true}, focused), "reject self-parenting");
 
     const auto secondRule = rule("different", "child", true);
     const auto orderedRules = std::array{inferredRule, secondRule};
@@ -90,12 +96,22 @@ void invalidGeometryIsRejectedAndExpressionUsesFinalChildSize() {
     check(!validGeometry(Rect{0, 0, 0, 1}), "zero-width parent accepted");
     check(!validGeometry(Rect{0, 0, std::numeric_limits<double>::infinity(), 1}), "infinite parent accepted");
     check(!validGeometry(Rect{std::numeric_limits<double>::quiet_NaN(), 0, 10, 10}), "NaN parent accepted");
-    check(!makePositionExpression(parent, Point{std::numeric_limits<double>::infinity(), 0}), "invalid monitor geometry accepted");
+    const Rect work{50, 40, 900, 600};
+    check(!makePositionExpression(parent, work, Point{std::numeric_limits<double>::infinity(), 0}), "invalid monitor geometry accepted");
+    const auto visible = intersection(Rect{-100, -200, 600, 500}, work);
+    check(visible && visible->x == 50 && visible->y == 40 && visible->width == 450 && visible->height == 260, "clip to usable area");
+    check(!intersection(Rect{950, 40, 100, 100}, work), "touching boxes have no visible overlap");
+    check(!intersection(Rect{0, 0, NAN, 300}, work), "invalid parent geometry must not be used");
 
-    const auto expression = makePositionExpression(parent, monitor);
+    check(boundedExtent("window_w", 500.5, 1, 900) == "max(1,min((window_w),452))", "padding must fit on both sides");
+    check(boundedExtent("730", 500, 485, 900) == "max(485,min((730),485))", "client minimum takes priority over padding");
+    check(boundedExtent("window_h", 40, 1, 900) == "max(1,min((window_h),40))", "tiny parent must not produce a negative size");
+    check(boundedExtent("monitor_w/2", 500, 1, 300) == "max(1,min((monitor_w/2),300))", "retain size expressions and client maximum");
+
+    const auto expression = makePositionExpression(parent, work, monitor);
     check(expression.has_value(), "valid center expression was not generated");
-    check(expression->x == "(50+500/2-window_w/2)", "horizontal expression must use final window_w");
-    check(expression->y == "(50+300/2-window_h/2)", "vertical expression must use final window_h");
+    check(expression->x == "max(0,min(300-window_w/2,900-window_w))", "center and constrain the final width");
+    check(expression->y == "max(10,min(200-window_h/2,610-window_h))", "honor the reserved top edge");
 
     const auto x = centeredCoordinate(parent.x, parent.width, monitor.x, 200);
     const auto y = centeredCoordinate(parent.y, parent.height, monitor.y, 100);

@@ -32,7 +32,7 @@ struct ParentCandidate {
 enum class ParentSource { DECLARED, FOCUSED };
 
 struct Selection {
-    const Rule* rule;
+    const Rule* rule; // Null for automatic placement without app-specific effects.
     ParentSource source;
 };
 
@@ -86,6 +86,8 @@ inline std::optional<Selection> selectRule(
     std::string_view initialTitle,
     const ParentCandidate& declaredParent,
     const ParentCandidate& focusedWindow) {
+    if (rules.empty() || (declaredParent.declared && (!declaredParent.mapped || declaredParent.hidden || declaredParent.isChild)))
+        return std::nullopt;
     for (const auto& rule : rules) {
         if (rule.childClass != childClass)
             continue;
@@ -94,8 +96,7 @@ inline std::optional<Selection> selectRule(
             continue;
 
         if (declaredParent.declared) {
-            if (declaredParent.mapped && !declaredParent.isChild && declaredParent.className &&
-                *declaredParent.className == rule.parentClass)
+            if (declaredParent.className && *declaredParent.className == rule.parentClass)
                 return Selection{&rule, ParentSource::DECLARED};
             continue;
         }
@@ -104,12 +105,26 @@ inline std::optional<Selection> selectRule(
             focusedWindow.className && *focusedWindow.className == rule.parentClass)
             return Selection{&rule, ParentSource::FOCUSED};
     }
+    // Unlisted children may use a real parent, never a guess based on focus.
+    if (declaredParent.declared)
+        return Selection{nullptr, ParentSource::DECLARED};
     return std::nullopt;
 }
 
 inline bool validGeometry(const Rect& rect) {
     return std::isfinite(rect.x) && std::isfinite(rect.y) && std::isfinite(rect.width) && std::isfinite(rect.height) &&
         rect.width > 0 && rect.height > 0 && std::isfinite(rect.x + rect.width) && std::isfinite(rect.y + rect.height);
+}
+
+inline std::optional<Rect> intersection(const Rect& a, const Rect& b) {
+    if (!validGeometry(a) || !validGeometry(b))
+        return std::nullopt;
+    const double x = std::max(a.x, b.x);
+    const double y = std::max(a.y, b.y);
+    const Rect overlap{x, y, std::min(a.x + a.width, b.x + b.width) - x, std::min(a.y + a.height, b.y + b.height) - y};
+    if (!validGeometry(overlap))
+        return std::nullopt;
+    return overlap;
 }
 
 inline std::optional<double> centeredCoordinate(double parentOrigin, double parentExtent, double monitorOrigin, double childExtent) {
@@ -122,16 +137,28 @@ inline std::optional<double> centeredCoordinate(double parentOrigin, double pare
     return result;
 }
 
-inline std::optional<PositionExpression> makePositionExpression(const Rect& parent, const Point& monitorOrigin) {
-    if (!validGeometry(parent) || !std::isfinite(monitorOrigin.x) || !std::isfinite(monitorOrigin.y))
+inline constexpr double PARENT_PADDING = 24;
+
+inline std::string boundedExtent(std::string_view requested, double parentExtent, double minimum, double maximum) {
+    // Drop padding on an axis too small to contain both margins.
+    const double extent = std::floor(parentExtent);
+    const double available = extent > 2 * PARENT_PADDING ? extent - 2 * PARENT_PADDING : extent;
+    const double lower = std::max(1.0, minimum);
+    const double upper = std::max(lower, std::min(available, maximum));
+    return std::format("max({},min(({}),{}))", lower, requested, upper);
+}
+
+inline std::optional<PositionExpression> makePositionExpression(const Rect& visible, const Rect& work, const Point& monitorOrigin) {
+    if (!validGeometry(visible) || !validGeometry(work) || !std::isfinite(monitorOrigin.x) || !std::isfinite(monitorOrigin.y))
         return std::nullopt;
-    const double relativeX = parent.x - monitorOrigin.x;
-    const double relativeY = parent.y - monitorOrigin.y;
-    if (!std::isfinite(relativeX) || !std::isfinite(relativeY))
-        return std::nullopt;
+
+    // A client minimum can exceed the visible parent. Keep the child on the usable output when possible.
+    const auto axis = [](double center, double start, double end, std::string_view extent) {
+        return std::format("max({},min({}-{}/2,{}-{}))", start, center, extent, end, extent);
+    };
     return PositionExpression{
-        std::format("({:.17g}+{:.17g}/2-window_w/2)", relativeX, parent.width),
-        std::format("({:.17g}+{:.17g}/2-window_h/2)", relativeY, parent.height),
+        axis(visible.x - monitorOrigin.x + visible.width / 2, work.x - monitorOrigin.x, work.x - monitorOrigin.x + work.width, "window_w"),
+        axis(visible.y - monitorOrigin.y + visible.height / 2, work.y - monitorOrigin.y, work.y - monitorOrigin.y + work.height, "window_h"),
     };
 }
 

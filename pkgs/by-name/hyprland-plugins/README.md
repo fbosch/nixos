@@ -12,7 +12,7 @@ This directory contains ten local Hyprland plugin packages used by this NixOS co
 | [`inset-border`](inset-border/)                         | 0.3.0   | Draw focus-aware keylines inside window content.                 |
 | [`persistent-position`](persistent-position/)           | 0.2.0   | Save opt-in floating positions and restore before initial layout. |
 | [`pointer-edge-hooks`](pointer-edge-hooks/)             | 0.2.0   | Emit pointer zones relative to the bottom monitor edge.          |
-| [`transient-placement`](transient-placement/)       | 0.1.0   | Center configured floating children before initial layout.      |
+| [`transient-placement`](transient-placement/)           | 0.3.0   | Fit and center floating children inside their parent.            |
 | [`window-interaction-hooks`](window-interaction-hooks/) | 0.2.0   | Emit live and completed native window move and resize events.    |
 
 All plugins are MIT-licensed and currently packaged for `x86_64-linux`.
@@ -220,19 +220,24 @@ runtime and only installs the hook when the expected signature is present.
 
 ### `transient-placement`
 
-[`transient-placement/main.cpp`](transient-placement/main.cpp) centers configured floating children over a declared or inferred parent before the first floating layout. It does not set floating state, change size, alter fullscreen or monitor routing, or reposition the window after its initial layout. Existing `position`, `center`, and fullscreen rules take precedence.
+[`transient-placement/main.cpp`](transient-placement/main.cpp) fits floating children inside their declared or inferred parent at first layout. It leaves floating state, fullscreen and monitor routing to Hyprland. Explicit position, center and fullscreen rules take precedence. XWayland override-redirect windows keep their own placement.
 
 Lua API under `hl.plugin.transient_placement`:
 
 | Function           | Result                                                   |
 | ------------------ | -------------------------------------------------------- |
 | `configure(rules)` | Replace the ordered rule set and return `true`.          |
+| `probe_size(class, title)` | Arm a one-shot size probe for an exact initial class and title. |
+| `probe_size()` | Return `idle`, `armed`, or the latest size report. |
+| `probe_size(nil)` | Cancel the probe and clear the report. |
 
 Each dense-array rule requires nonempty `parent_class` and `child_class` values. The plugin compares them exactly against the initial window classes. Optional `child_title_prefixes` is a dense array matched against the initial title; omitting it allows any title. `infer_focused_parent` and `no_anim` both default to `false`.
 
-A declared native parent takes precedence. If it does not match a rule, the plugin does not infer another parent for that rule. Focus inference applies only to opted-in rules with no declared parent, and requires a mapped, nonhidden focused window other than the child. An unavailable declared parent also prevents inference.
+With a nonempty configuration, floating children with a mapped, visible declared parent need no matching rule. The immediate parent takes precedence, including for nested dialogs. An unavailable declared parent blocks inference. Only a matching rule with `infer_focused_parent` can select the focused window when no parent is declared. Automatic placement alone does not suppress animation.
 
-The plugin writes a position expression during `window.openEarly`. Hyprland evaluates it in the first floating layout after applying the resolved child size, so the child centers on the parent's layout box using `window_w` and `window_h`. Invalid parent or monitor geometry leaves the window unchanged. `no_anim = true` sets Hyprland's no-animation property at set-property priority for the matched window. That policy remains in effect after placement and plugin unload.
+During `window.openEarly`, the plugin intersects the parent layout box with the destination workspace's floating work area. This accounts for monitor origin, reserved areas, and floating gaps. With no overlap, the plugin leaves geometry alone. Otherwise it limits the native or configured size to leave 24 logical pixels on each side of the intersection. Minimum sizes take priority, and axes of 48 pixels or less get no padding. Hyprland centers the resulting size in the intersection and keeps it within the work area when possible. The plugin does not restrict subsequent resizing.
+
+Invalid parent or monitor geometry leaves placement unchanged. `no_anim = true` sets Hyprland's no-animation property at set-property priority for the matched window. That policy remains in effect after placement and plugin unload.
 
 `configure({})` disables placement. Malformed input or unknown fields return `nil, error` without replacing the active rule set. Call `configure(rules)` during each config execution after confirming that the plugin is loaded. Hyprland re-registers plugin Lua functions after config reloads, so this plugin needs no custom-event rebind.
 
