@@ -12,7 +12,7 @@ This directory contains ten local Hyprland plugin packages used by this NixOS co
 | [`inset-border`](inset-border/)                         | 0.3.0   | Draw focus-aware keylines inside window content.                 |
 | [`persistent-position`](persistent-position/)           | 0.2.0   | Save opt-in floating positions and restore before initial layout. |
 | [`pointer-edge-hooks`](pointer-edge-hooks/)             | 0.2.0   | Emit pointer zones relative to the bottom monitor edge.          |
-| [`transient-placement`](transient-placement/)           | 0.4.0   | Fit and center floating children inside their parent.            |
+| [`transient-placement`](transient-placement/)           | 0.4.1   | Fit and center floating children inside their parent.            |
 | [`window-interaction-hooks`](window-interaction-hooks/) | 0.2.0   | Emit live and completed native window move and resize events.    |
 
 All plugins are MIT-licensed and currently packaged for `x86_64-linux`.
@@ -236,6 +236,8 @@ Each rule requires nonempty `parent_class` and `child_class` values. The plugin 
 With a nonempty configuration, floating children with a mapped, visible declared parent need no matching rule. The immediate parent takes precedence, including for nested dialogs. An unavailable declared parent blocks inference. Only a matching rule with `infer_focused_parent` can select the focused window when no parent is declared. Automatic placement alone does not suppress animation.
 
 During `window.openEarly`, the plugin intersects the parent layout box with the destination workspace's floating work area. This accounts for monitor origin, reserved areas, and floating gaps. With no overlap, the plugin leaves geometry alone. Otherwise it limits the native or configured size to leave 24 logical pixels on each side of the intersection. Minimum sizes take priority, and axes of 48 pixels or less get no padding. Hyprland centers the resulting size in the intersection and keeps it within the work area when possible. The plugin does not restrict subsequent resizing.
+
+On Wayland, a native size that fits needs no size expression. If Hyprland already proposes the exact centered position, the plugin skips both expressions. Explicit and persisted sizes, XWayland clients, and oversized children keep the full calculation. The CMake option `TP_BENCHMARK` enables per-map timings for private test builds only. Leave it off for deployment.
 
 Invalid parent or monitor geometry leaves placement unchanged. `no_anim = true` sets Hyprland's no-animation property at set-property priority for the matched window. That policy remains in effect after placement and plugin unload.
 

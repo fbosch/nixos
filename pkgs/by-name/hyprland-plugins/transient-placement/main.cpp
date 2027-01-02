@@ -11,6 +11,10 @@
 #include "../common/plugin_api.hpp"
 
 #include <algorithm>
+#ifdef TP_BENCHMARK
+#include <chrono>
+#include <cstdio>
+#endif
 #include <format>
 #include <limits>
 #include <initializer_list>
@@ -262,7 +266,28 @@ void beginProbe(const PHLWINDOW& child) {
         child->m_ruleApplicator->static_.size.has_value());
 }
 
+#ifdef TP_BENCHMARK
+// Only the private benchmark build records timings. Emit after layout, outside the measured interval.
+using Clock = std::chrono::steady_clock;
+struct MapTiming {
+    Clock::time_point start, selected, geometry, end;
+    PHLWINDOWREF window;
+};
+MapTiming timing;
+#endif
+
 void sampleLayout(PHLWINDOW child) {
+#ifdef TP_BENCHMARK
+    const auto opened = Clock::now();
+    if (child && timing.window.lock() == child) {
+        const auto ns = [](auto a, auto b) { return std::chrono::duration_cast<std::chrono::nanoseconds>(b - a).count(); };
+        std::fprintf(stderr, "TP_NS %lld %lld %lld %lld\n",
+                     static_cast<long long>(ns(timing.start, timing.end)),
+                     static_cast<long long>(ns(timing.start, timing.selected)),
+                     static_cast<long long>(ns(timing.geometry, timing.end)),
+                     static_cast<long long>(ns(timing.end, opened)));
+    }
+#endif
     if (child && g_probe.target.lock() == child)
         g_probe.report += " layout=" + dimensions(child->layoutBox().size());
 }
@@ -280,6 +305,27 @@ void finishProbe(PHLWINDOW child) {
                                   static_cast<int>(modes.internal), static_cast<int>(modes.client));
     g_probe.target.reset();
 }
+
+std::optional<Layout::SGeometryRequested> fittingGeometry(const PHLWINDOW& child, const Rect& visible,
+                                                          const Vector2D& minimum, const Vector2D& maximum) {
+    if (child->m_ruleApplicator->static_.size || child->backend().isX11() || child->m_ruleApplicator->persistentSize().valueOrDefault())
+        return std::nullopt;
+
+    const auto client = child->backend().geometry().box.size();
+    if (client.x > paddedExtent(visible.width) || client.y > paddedExtent(visible.height))
+        return std::nullopt;
+
+    const auto desired = child->layoutTarget()->desiredGeometry();
+    if (!desired)
+        return std::nullopt;
+    const auto fits = [](double size, double extent, double lower, double upper) {
+        return size >= std::max(1.0, lower) && size <= std::min(upper, paddedExtent(extent));
+    };
+    if (!fits(desired->size.x, visible.width, minimum.x, maximum.x) || !fits(desired->size.y, visible.height, minimum.y, maximum.y))
+        return std::nullopt;
+    return *desired;
+}
+
 void onOpenEarly(PHLWINDOW child) {
     if (child && child->m_ruleApplicator)
         beginProbe(child);
@@ -320,6 +366,9 @@ void onOpenEarly(PHLWINDOW child) {
     }
 
     const auto selected = selectRule(rules, childClass, initialTitle, declaredParent, focusedParent);
+#ifdef TP_BENCHMARK
+    timing.selected = Clock::now();
+#endif
     if (!selected)
         return;
     if (selected->rule && selected->rule->noAnim)
@@ -343,19 +392,31 @@ void onOpenEarly(PHLWINDOW child) {
     const auto visible = intersection(Rect{box.x, box.y, box.w, box.h}, work);
     if (!visible)
         return;
+#ifdef TP_BENCHMARK
+    timing.geometry = Clock::now();
+#endif
+    auto& placement = child->m_ruleApplicator->static_;
+    const auto target = child->layoutTarget();
+    const auto minimum = target->minSize().value_or(Vector2D{1, 1});
+    const auto maximum = target->maxSize().value_or(box.size());
+
+    // Each expression creates a parser during layout. Only omit work Hyprland already resolves identically.
+    const auto native = fittingGeometry(child, *visible, minimum, maximum);
+    if (native && native->pos && native->pos->x == visible->x + (visible->width - native->size.x) / 2 &&
+        native->pos->y == visible->y + (visible->height - native->size.y) / 2)
+        return;
+
     auto expression = makePositionExpression(*visible, work, Point{monitor->m_position.x, monitor->m_position.y});
     if (!expression)
         return;
 
-    // Hyprland evaluates size first with the client's desired geometry, then position with the resolved size.
-    auto& placement = child->m_ruleApplicator->static_;
-    const auto requested = placement.size.value_or(Math::SExpressionVec2{"window_w", "window_h"});
-    const auto minimum = child->layoutTarget()->minSize().value_or(Vector2D{1, 1});
-    const auto maximum = child->layoutTarget()->maxSize().value_or(box.size());
-    placement.size = Math::SExpressionVec2{
-        boundedExtent(requested.x, visible->width, minimum.x, maximum.x),
-        boundedExtent(requested.y, visible->height, minimum.y, maximum.y),
-    };
+    if (!native) {
+        const auto requested = placement.size.value_or(Math::SExpressionVec2{"window_w", "window_h"});
+        placement.size = Math::SExpressionVec2{
+            boundedExtent(requested.x, visible->width, minimum.x, maximum.x),
+            boundedExtent(requested.y, visible->height, minimum.y, maximum.y),
+        };
+    }
     placement.position = Math::SExpressionVec2{std::move(expression->x), std::move(expression->y)};
 }
 
@@ -404,10 +465,23 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
         throw std::runtime_error("transient-placement: size probe registration failed");
     }
     g_luaFunctionRegistered = true;
+#ifdef TP_BENCHMARK
+    g_openEarlyListener = Event::bus()->m_events.window.openEarly.listen([](PHLWINDOW child) {
+        timing = {.window = child};
+        timing.start = Clock::now();
+        onOpenEarly(child);
+        timing.end = Clock::now();
+        if (timing.selected == Clock::time_point{})
+            timing.selected = timing.end;
+        if (timing.geometry == Clock::time_point{})
+            timing.geometry = timing.end;
+    });
+#else
     g_openEarlyListener = Event::bus()->m_events.window.openEarly.listen(onOpenEarly);
+#endif
     g_openListener = Event::bus()->m_events.window.open.listen(sampleLayout);
     g_openLateListener = Event::bus()->m_events.window.openLate.listen(finishProbe);
-    return {"transient-placement", "Fit and center floating children inside their parent", "local", "0.4.0"};
+    return {"transient-placement", "Fit and center floating children inside their parent", "local", "0.4.1"};
 }
 
 APICALL EXPORT void PLUGIN_EXIT() { cleanup(); }

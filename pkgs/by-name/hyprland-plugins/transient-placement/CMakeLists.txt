@@ -10,6 +10,11 @@ pkg_check_modules(HYPRLAND REQUIRED IMPORTED_TARGET hyprland)
 add_library(transient-placement SHARED main.cpp)
 target_link_libraries(transient-placement PRIVATE PkgConfig::HYPRLAND)
 
+option(TP_BENCHMARK "Record first-map timings in an isolated benchmark build" OFF)
+if(TP_BENCHMARK)
+    target_compile_definitions(transient-placement PRIVATE TP_BENCHMARK)
+endif()
+
 include(CTest)
 if(BUILD_TESTING)
     add_executable(transient-placement-policy-test policy_test.cpp)

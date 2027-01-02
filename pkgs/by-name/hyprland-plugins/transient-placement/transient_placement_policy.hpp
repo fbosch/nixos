@@ -143,10 +143,14 @@ inline std::optional<double> centeredCoordinate(double parentOrigin, double pare
 
 inline constexpr double PARENT_PADDING = 24;
 
-inline std::string boundedExtent(std::string_view requested, double parentExtent, double minimum, double maximum) {
+inline double paddedExtent(double parentExtent) {
     // Drop padding on an axis too small to contain both margins.
     const double extent = std::floor(parentExtent);
-    const double available = extent > 2 * PARENT_PADDING ? extent - 2 * PARENT_PADDING : extent;
+    return extent > 2 * PARENT_PADDING ? extent - 2 * PARENT_PADDING : extent;
+}
+
+inline std::string boundedExtent(std::string_view requested, double parentExtent, double minimum, double maximum) {
+    const double available = paddedExtent(parentExtent);
     const double lower = std::max(1.0, minimum);
     const double upper = std::max(lower, std::min(available, maximum));
     return std::format("max({},min(({}),{}))", lower, requested, upper);
