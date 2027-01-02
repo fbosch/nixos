@@ -17,6 +17,7 @@ struct Rule {
     std::string parentClass;
     std::string childClass;
     std::vector<std::string> childTitlePrefixes;
+    std::string childTitleSuffix;
     bool inferFocusedParent = false;
     bool noAnim = false;
 };
@@ -58,6 +59,7 @@ inline bool validRule(const Rule& rule) {
         return !value.empty() && value.find('\0') == std::string_view::npos;
     };
     return validText(rule.parentClass) && validText(rule.childClass) &&
+        (rule.childTitleSuffix.empty() || validText(rule.childTitleSuffix)) &&
         std::ranges::all_of(rule.childTitlePrefixes, validText);
 }
 
@@ -90,6 +92,8 @@ inline std::optional<Selection> selectRule(
         return std::nullopt;
     for (const auto& rule : rules) {
         if (rule.childClass != childClass)
+            continue;
+        if (!initialTitle.ends_with(rule.childTitleSuffix))
             continue;
         if (!rule.childTitlePrefixes.empty() &&
             std::ranges::none_of(rule.childTitlePrefixes, [initialTitle](const auto& prefix) { return initialTitle.starts_with(prefix); }))

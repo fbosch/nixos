@@ -173,7 +173,8 @@ bool parseConfiguration(lua_State* state, int index, std::vector<Rule>& output) 
             return false;
         }
         const int ruleIndex = lua_absindex(state, -1);
-        if (!knownFields(state, ruleIndex, {"parent_class", "child_class", "child_title_prefixes", "infer_focused_parent", "no_anim"})) {
+        if (!knownFields(state, ruleIndex, {"parent_class", "child_class", "child_title_prefixes", "child_title_suffix",
+                                            "infer_focused_parent", "no_anim"})) {
             lua_pop(state, 1);
             return false;
         }
@@ -182,6 +183,7 @@ bool parseConfiguration(lua_State* state, int index, std::vector<Rule>& output) 
         if (!stringField(state, ruleIndex, "parent_class", true, rule.parentClass) ||
             !stringField(state, ruleIndex, "child_class", true, rule.childClass) ||
             !titlePrefixesField(state, ruleIndex, rule.childTitlePrefixes) ||
+            !stringField(state, ruleIndex, "child_title_suffix", false, rule.childTitleSuffix) ||
             !booleanField(state, ruleIndex, "infer_focused_parent", rule.inferFocusedParent) ||
             !booleanField(state, ruleIndex, "no_anim", rule.noAnim)) {
             lua_pop(state, 1);
@@ -405,7 +407,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     g_openEarlyListener = Event::bus()->m_events.window.openEarly.listen(onOpenEarly);
     g_openListener = Event::bus()->m_events.window.open.listen(sampleLayout);
     g_openLateListener = Event::bus()->m_events.window.openLate.listen(finishProbe);
-    return {"transient-placement", "Fit and center floating children inside their parent", "local", "0.3.0"};
+    return {"transient-placement", "Fit and center floating children inside their parent", "local", "0.4.0"};
 }
 
 APICALL EXPORT void PLUGIN_EXIT() { cleanup(); }

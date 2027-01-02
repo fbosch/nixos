@@ -12,7 +12,7 @@ This directory contains ten local Hyprland plugin packages used by this NixOS co
 | [`inset-border`](inset-border/)                         | 0.3.0   | Draw focus-aware keylines inside window content.                 |
 | [`persistent-position`](persistent-position/)           | 0.2.0   | Save opt-in floating positions and restore before initial layout. |
 | [`pointer-edge-hooks`](pointer-edge-hooks/)             | 0.2.0   | Emit pointer zones relative to the bottom monitor edge.          |
-| [`transient-placement`](transient-placement/)           | 0.3.0   | Fit and center floating children inside their parent.            |
+| [`transient-placement`](transient-placement/)           | 0.4.0   | Fit and center floating children inside their parent.            |
 | [`window-interaction-hooks`](window-interaction-hooks/) | 0.2.0   | Emit live and completed native window move and resize events.    |
 
 All plugins are MIT-licensed and currently packaged for `x86_64-linux`.
@@ -231,7 +231,7 @@ Lua API under `hl.plugin.transient_placement`:
 | `probe_size()` | Return `idle`, `armed`, or the latest size report. |
 | `probe_size(nil)` | Cancel the probe and clear the report. |
 
-Each dense-array rule requires nonempty `parent_class` and `child_class` values. The plugin compares them exactly against the initial window classes. Optional `child_title_prefixes` is a dense array matched against the initial title; omitting it allows any title. `infer_focused_parent` and `no_anim` both default to `false`.
+Each rule requires nonempty `parent_class` and `child_class` values. The plugin compares them exactly against the initial window classes. `child_title_prefixes` matches any prefix in a dense array. `child_title_suffix` matches a nonempty literal suffix, such as ` Properties`. If both filters are present, the initial title must satisfy both. `infer_focused_parent` and `no_anim` default to `false`.
 
 With a nonempty configuration, floating children with a mapped, visible declared parent need no matching rule. The immediate parent takes precedence, including for nested dialogs. An unavailable declared parent blocks inference. Only a matching rule with `infer_focused_parent` can select the focused window when no parent is declared. Automatic placement alone does not suppress animation.
 

@@ -44,6 +44,17 @@ void matchingUsesExactClassesAndInitialTitlePrefixes() {
     check(otherClass && !otherClass->rule, "class matching must be exact and case-sensitive");
 }
 
+void propertiesSuffixRestrictsInference() {
+    auto properties = rule("nemo", "nemo", true);
+    properties.childTitleSuffix = " Properties";
+    const auto rules = std::array{properties};
+    const ParentCandidate focused{.className = "nemo", .mapped = true};
+    const auto match = selectRule(rules, "nemo", "A folder Properties", {}, focused);
+    check(match && match->source == ParentSource::FOCUSED, "Properties should follow the focused Nemo window");
+    check(!selectRule(rules, "nemo", "A folder Properties - /tmp", {}, focused), "ordinary Nemo windows are not dialogs");
+    check(!selectRule(rules, "nemo", "File Operations", {}, focused), "file operations are not Properties");
+}
+
 void declaredParentIsAuthoritative() {
     const auto inferredRule = rule("expected", "child", true);
     const auto rules = std::array{inferredRule};
@@ -138,6 +149,7 @@ void replacementAndEmptyConfigurationAreAtomic() {
 int main() {
     try {
         matchingUsesExactClassesAndInitialTitlePrefixes();
+        propertiesSuffixRestrictsInference();
         declaredParentIsAuthoritative();
         focusedInferenceIsOptInAndRequiresVisibleMappedParent();
         unusableDeclaredParentDoesNotInfer();
